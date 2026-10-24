@@ -114,6 +114,8 @@ const EditProfileScreen = () => {
   const [currentEmployer, setCurrentEmployer] = useState('');
   const [experience, setExperience]       = useState('');
   const [industry, setIndustry]           = useState('');
+  const [joinedCode, setJoinedCode]   = useState('');
+  const [joining, setJoining]         = useState(false);
   // link values keyed by LINK_TYPES[].key
   const [linkValues, setLinkValues]       = useState({ linkedin: '', github: '', portfolio: '', blog: '' });
   const [otherLinks, setOtherLinks]       = useState([]); // [{id, value}]
@@ -123,6 +125,26 @@ const EditProfileScreen = () => {
   const [expanded, setExpanded]           = useState(null);
 
   const debounceRef = useRef(null);
+
+  // Optional college code (placement cohort) with live preview
+  const [cohortCode, setCohortCode] = useState('');
+  const [cohortPreview, setCohortPreview] = useState({ valid: null, text: '' });
+  useEffect(() => {
+    const code = cohortCode.trim();
+    if (code.length < 9) { setCohortPreview({ valid: null, text: '' }); return undefined; }
+    const t = setTimeout(async () => {
+      try {
+        const res = await apiClient.get(`/api/cohort/check`, { params: { code } });
+        const d = res.data || {};
+        setCohortPreview(d.valid
+          ? { valid: true, text: [d.college, d.program, d.branch, d.batchYear].filter(Boolean).join(' · ') }
+          : { valid: false, text: d.message || 'Invalid college code.' });
+      } catch (e) {
+        setCohortPreview({ valid: null, text: '' });
+      }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [cohortCode]);
 
   const completionPct = (() => {
     const fields = [firstName, education, experience, currentRole, industry, !!(profileUrl || selectedImage)];
@@ -143,6 +165,7 @@ const EditProfileScreen = () => {
         const res = await apiClient.get('/api/user-detail');
         const d = res.data ?? {};
         setEducation(d.education || '');
+        setJoinedCode(d.cohortCode || '');
         setCurrentRole(d.currentRole || d.currentDesignation || '');
         setCurrentEmployer(d.currentEmployer || d.companyName || '');
         setExperience(d.experience || '');
@@ -205,6 +228,31 @@ const EditProfileScreen = () => {
     links: buildLinksString(),
     ...overrides,
   });
+
+  const handleJoinCode = async () => {
+    const code = cohortCode.trim();
+    if (!code || !userId) return;
+    setJoining(true);
+    try {
+      const fd = new FormData();
+      fd.append('cohortCode', code);
+      await apiClient.put(`/api/users/update/${userId}`, fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      setJoinedCode(code);
+      setCohortCode('');
+      if (cohortPreview.valid) {
+        const program = cohortPreview.text.split(' · ')[1];
+        if (program) setEducation(program);
+      }
+      Alert.alert('Joined', 'Your college code has been added to your profile.');
+    } catch (err) {
+      const msg = err?.response?.data?.message || 'Could not add this code. Please check it and try again.';
+      Alert.alert('College code', msg);
+    } finally {
+      setJoining(false);
+    }
+  };
 
   const handleEduSelect = v => {
     setEducation(v);
@@ -368,6 +416,38 @@ const EditProfileScreen = () => {
                   </TouchableOpacity>
                 ))}
               </View>
+            </Section>
+
+            {/* COLLEGE CODE (optional) */}
+            <Section
+              accent={WZ.green} bg={WZ.greenLight}
+              label="COLLEGE CODE" summary={joinedCode || 'optional'}
+              expanded={expanded === 'collegeCode'}
+              onToggle={() => toggle('collegeCode')}
+            >
+              <Text style={styles.fieldLabel}>Enter the code your placement cell shared</Text>
+              <TextInput
+                style={[styles.input, { borderColor: `${WZ.green}30` }]}
+                placeholder="e.g. VIT-CSE-26"
+                placeholderTextColor="#9AA9B8"
+                value={cohortCode}
+                onChangeText={t => setCohortCode(t.toUpperCase())}
+                autoCapitalize="characters"
+                autoCorrect={false}
+              />
+              {cohortPreview.text ? (
+                <Text style={{ color: cohortPreview.valid ? '#0a7d4f' : '#c62828', fontSize: 12, marginTop: 6 }}>
+                  {cohortPreview.text}
+                </Text>
+              ) : null}
+              <TouchableOpacity
+                style={{ marginTop: 10, backgroundColor: WZ.green, borderRadius: 10, paddingVertical: 10, alignItems: 'center', opacity: cohortPreview.valid && !joining ? 1 : 0.5 }}
+                disabled={!cohortPreview.valid || joining}
+                onPress={handleJoinCode}
+                activeOpacity={0.8}
+              >
+                <Text style={{ color: '#fff', fontWeight: '700' }}>{joining ? 'Adding...' : 'Add code'}</Text>
+              </TouchableOpacity>
             </Section>
 
             {/* EXPERIENCE */}

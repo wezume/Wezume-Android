@@ -101,6 +101,26 @@ const SignupScreen = () => {
 
   const [showRoleModal, setShowRoleModal] = useState(false);
 
+  // Optional college code (placement cohort) with live preview
+  const [cohortCode, setCohortCode] = useState('');
+  const [cohortPreview, setCohortPreview] = useState({ valid: null, text: '' });
+  useEffect(() => {
+    const code = cohortCode.trim();
+    if (code.length < 9) { setCohortPreview({ valid: null, text: '' }); return undefined; }
+    const t = setTimeout(async () => {
+      try {
+        const res = await axios.get(`${env.baseURL}/api/cohort/check`, { params: { code } });
+        const d = res.data || {};
+        setCohortPreview(d.valid
+          ? { valid: true, text: [d.college, d.program, d.branch, d.batchYear].filter(Boolean).join(' · ') }
+          : { valid: false, text: d.message || 'Invalid college code.' });
+      } catch (e) {
+        setCohortPreview({ valid: null, text: '' });
+      }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [cohortCode]);
+
   const roleDisplayMap = {
     'Employer': 'Recruiters',
     'Freelancer': 'Freelancer',
@@ -323,6 +343,7 @@ const SignupScreen = () => {
     formData.append('currentEmployer', currentEmployer);
     formData.append('college', selectedCollege);
     formData.append('jobId', selectedRoleCode);
+    if (cohortCode.trim()) formData.append('cohortCode', cohortCode.trim());
 
     setLoading(true);
     console.log("FormData being sent to the server:", formData);
@@ -519,6 +540,24 @@ const SignupScreen = () => {
               onChangeText={setPassword}
               secureTextEntry
             />
+            {jobOption && jobOption !== 'Employer' && jobOption !== 'Investor' ? (
+              <>
+                <TextInput
+                  style={styles.input}
+                  placeholder="College code (optional)"
+                  placeholderTextColor="#000"
+                  value={cohortCode}
+                  onChangeText={t => setCohortCode(t.toUpperCase())}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                />
+                {cohortPreview.text ? (
+                  <Text style={{ color: cohortPreview.valid ? '#0a7d4f' : '#c62828', fontSize: 12, marginBottom: 6 }}>
+                    {cohortPreview.text}
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
           </View>
           {/* Loading indicator and Sign Up button */}
           {loading ? (

@@ -123,7 +123,30 @@ const LoginScreen = () => {
     } catch (error) {
       // 3. Log detailed error information
       console.error('❌ Login failed during API call or data processing:', error.response ? error.response.data : error.message);
-      Alert.alert('Login Failed', 'Invalid email or password!');
+      if (error.response?.status === 403 && error.response?.data?.code === 'EMAIL_NOT_VERIFIED') {
+        const unverifiedEmail = error.response.data.email || email;
+        Alert.alert(
+          'Verify your email',
+          'Please verify your email before logging in. Check your inbox (and spam folder) for the verification link.',
+          [
+            { text: 'OK', style: 'cancel' },
+            {
+              text: 'Resend email',
+              onPress: async () => {
+                try {
+                  await axios.post(`${env.baseURL}/api/verify/send`, { email: unverifiedEmail });
+                  Alert.alert('Email sent', 'Check your inbox for the verification link.');
+                } catch (resendErr) {
+                  const msg = resendErr?.response?.data?.message;
+                  Alert.alert('Could not send', msg || 'Please try again in a moment.');
+                }
+              },
+            },
+          ],
+        );
+      } else {
+        Alert.alert('Login Failed', 'Invalid email or password!');
+      }
     } finally {
       setLoading(false);
     }

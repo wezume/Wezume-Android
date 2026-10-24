@@ -162,6 +162,7 @@ const HomeScreen = () => {
   const [profileCompletion, setProfileCompletion] = useState(0);
   const [profileTags, setProfileTags] = useState([]);
   const [verificationStatus, setVerificationStatus] = useState(null);
+  const [verificationRequired, setVerificationRequired] = useState(false);
   const [resendSent, setResendSent] = useState(false);
   const [aiInsight, setAiInsight] = useState(null); // { headline, topTag, bottomTag }
 
@@ -173,6 +174,7 @@ const HomeScreen = () => {
         setVerificationStatus(d.verification_status);
         await AsyncStorage.setItem('verification_status', String(d.verification_status));
       }
+      setVerificationRequired(d.verification_required === true);
       const fields = [
         d.firstName || d.name,
         d.education,
@@ -356,6 +358,7 @@ const HomeScreen = () => {
   };
 
   const isVerified = verificationStatus === 'verified';
+  // Email verification only applies to recruiter / investor / placement-cell accounts.
 
   useEffect(() => {
     const checkPending = async () => {
@@ -468,7 +471,7 @@ const HomeScreen = () => {
               ))}
             </View>
           )}
-          {isVerified ? (
+          {!verificationRequired ? null : isVerified ? (
             <View style={styles.verifiedPill}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                 <MaterialIcons name="check-circle" size={13} color="#2CC6A1" />
