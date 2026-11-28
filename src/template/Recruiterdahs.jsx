@@ -18,6 +18,7 @@ import Header from "./header";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useNavigation } from "@react-navigation/native";
 import { BarChart } from "react-native-chart-kit";
+import { warmDiscoverCache } from "./discoverCache";
 
 const screenWidth = Dimensions.get("window").width;
 
@@ -48,6 +49,9 @@ const RecruiterDashboard = () => {
       applications: Math.floor(Math.random() * 25),
     });
   }, [selectedJobId]);
+
+  // Pre-load Discover page 1 (data + thumbnails) so it opens instantly.
+  useEffect(() => { warmDiscoverCache(); }, []);
 
   useEffect(() => {
     const loadUserInfo = async () => {

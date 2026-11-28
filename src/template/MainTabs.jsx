@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
@@ -6,6 +6,7 @@ import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import HomeScreen from './HomeScreen';
 import DiscoverScreen from './DiscoverScreen';
 import EditProfileScreen from './EditProfileScreen';
+import { warmDiscoverCache } from './discoverCache';
 
 const Tab = createBottomTabNavigator();
 
@@ -13,7 +14,11 @@ const TAB_ACTIVE   = '#1E9BD7';
 const TAB_INACTIVE = '#8B97A8';
 const TAB_BG       = '#FFFFFF';
 
-const MainTabs = () => (
+const MainTabs = () => {
+  // Pre-load Discover page 1 (data + thumbnails) so the tab opens instantly.
+  useEffect(() => { warmDiscoverCache(); }, []);
+
+  return (
   <Tab.Navigator
     screenOptions={({ route }) => ({
       headerShown: false,
@@ -38,7 +43,8 @@ const MainTabs = () => (
     <Tab.Screen name="Discover" component={DiscoverScreen} />
     <Tab.Screen name="Me"       component={EditProfileScreen} />
   </Tab.Navigator>
-);
+  );
+};
 
 const styles = StyleSheet.create({
   tabBar: {
