@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
@@ -11,7 +11,7 @@ import {
   ImageBackground
 } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import axios from 'axios';
 import env from './env';
 import { BlurView } from '@react-native-community/blur';
@@ -28,7 +28,12 @@ const { width, height } = Dimensions.get('window');
 
 const ForgetPassword = () => {
   const navigation = useNavigation();
-  const [email, setEmail] = useState('');
+  // Only reached from the password reset email link (token in the link).
+  // Without a token there is nothing to reset: "Forgot?" on the login screen sends the link.
+  const token = useRoute().params?.token;
+  useEffect(() => {
+    if (!token) navigation.navigate('LoginScreen');
+  }, [token, navigation]);
   const [newPassword, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -69,58 +74,25 @@ const ForgetPassword = () => {
   });
 
   const handleReset = async () => {
-    console.log('handleReset started');
-
-    if (!email.trim()) {
-      console.log('Email is empty');
-      Alert.alert('Error', 'Please enter your email.');
-      return;
-    }
-    if (!newPassword || !confirmPassword) {
-      console.log('New password or confirm password is empty');
+    if (!newPassword) {
       Alert.alert('Error', 'Please enter your new password.');
       return;
     }
     if (newPassword !== confirmPassword) {
-      console.log('Passwords do not match');
       Alert.alert('Error', 'Passwords do not match.');
       return;
     }
 
     try {
-      console.log('Proceeding to reset password...');
       setLoading(true);
-
-      const resetResponse = await axios.put(
-        `${env.baseURL}/api/users/update-password?email=${email}&newPassword=${newPassword}`,
-        {}, // Empty body for URL parameters
-        { headers: { 'Content-Type': 'application/json' } }
-      );
-
-      console.log('Response from /users/update-password:', resetResponse.data);
-
-      // Check if response contains expected message
-      if (
-        resetResponse.data === 'Password updated successfully.' ||
-        resetResponse.data.success
-      ) {
-        console.log('Password reset successful');
-        Alert.alert('Success', 'Password has been reset successfully.', [
-          { text: 'OK', onPress: () => navigation.navigate('LoginScreen') },
-        ]);
-        setEmail('');
-        setPassword('');
-        setConfirmPassword('');
-      } else {
-        console.log('Password reset failed');
-        Alert.alert('Error', 'Failed to reset password.');
-      }
+      await axios.post(`${env.baseURL}/api/password/reset`, { token, newPassword });
+      Alert.alert('Success', 'Password updated. Please log in.', [
+        { text: 'OK', onPress: () => navigation.navigate('LoginScreen') },
+      ]);
     } catch (error) {
-      console.error('Error:', error);
-      Alert.alert('Error', 'Something went wrong. Please try again.');
+      Alert.alert('Error', error.response?.data?.message || 'Something went wrong. Please try again.');
     } finally {
       setLoading(false);
-      console.log('handleReset ended');
     }
   };
 
@@ -140,16 +112,6 @@ const ForgetPassword = () => {
             />
             <Image style={styles.img2} source={require('./assets/logopng.png')} />
             <Text style={styles.title}>Reset Password</Text>
-            <View style={styles.input}>
-              <TextInput
-                placeholder="Email"
-                placeholderTextColor="#000"
-                value={email}
-                onChangeText={setEmail}
-                keyboardType="email-address"
-                autoCapitalize="none"
-              />
-            </View>
             <View style={styles.input}>
               <TextInput
                 placeholder="Password"

@@ -197,6 +197,21 @@ const LoginScreen = () => {
     }
   };
 
+  // Send the reset link straight to the email already typed on this screen.
+  const handleForgot = async () => {
+    const typed = email.trim();
+    if (!typed) {
+      Alert.alert('Enter your email', 'Type your registered email above, then tap Forgot.');
+      return;
+    }
+    try {
+      await axios.post(`${env.baseURL}/api/password/forgot`, { email: typed });
+      Alert.alert('Check your mail', 'We have sent a password reset link to your registered email.');
+    } catch (e) {
+      Alert.alert('Error', 'Could not send the reset link. Please try again.');
+    }
+  };
+
   // --- LinkedIn Logic (Untouched) ---
   const handleLinkedInLogin = () => {
     setShowLinkedInModal(true);
@@ -434,7 +449,7 @@ const LoginScreen = () => {
                   </View>
                   <Text style={styles.rememberText}>Remember me</Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={() => navigation.navigate('ForgetPassword')}>
+                <TouchableOpacity onPress={handleForgot}>
                   <Text style={styles.forgotText}>Forgot?</Text>
                 </TouchableOpacity>
               </View>

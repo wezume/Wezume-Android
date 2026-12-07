@@ -160,6 +160,21 @@ const App = () => {
     try {
       if (typeof navigationRef === 'undefined' || navigationRef === null) return;
 
+      // Password reset link from the email: https://wezume.com/reset-password?token=...
+      const resetMatch = url.match(/^https:\/\/(?:www\.)?wezume\.com\/reset-password\?(?:.*&)?token=([^&#]+)/);
+      if (resetMatch) {
+        const resetToken = decodeURIComponent(resetMatch[1]);
+        const openReset = (tries = 0) => {
+          if (navigationRef.current?.isReady?.()) {
+            navigationRef.current.navigate('ForgetPassword', { token: resetToken });
+          } else if (tries < 20) {
+            setTimeout(() => openReset(tries + 1), 250);
+          }
+        };
+        openReset();
+        return;
+      }
+
       let urlToProcess = url;
 
       if (url.startsWith('http') && url.includes('?target=')) {

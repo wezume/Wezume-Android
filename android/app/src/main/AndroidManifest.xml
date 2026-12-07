@@ -40,6 +40,14 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
 
+        <!-- Password reset link from email opens the app (verified app link) -->
+        <intent-filter android:autoVerify="true">
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" android:host="wezume.com" android:pathPrefix="/reset-password" />
+        </intent-filter>
+
       </activity>
 
     </application>
