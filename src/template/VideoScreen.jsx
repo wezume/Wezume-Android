@@ -1,3 +1,4 @@
+import getShareLink from './shareLink';
 import React, {useState, useEffect} from 'react';
 import {
   View,
@@ -274,7 +275,7 @@ const VideoScreen = () => {
       if (downloadResult.statusCode === 200) {
         const shareOptions = {
           title: 'Share User Video',
-          message: `Check out this video shared by ${firstName}\n\n${env.baseURL}/users/share?target=app://api/videos/user/${videoId}`,
+          message: `Check out this video shared by ${firstName}\n\n${await getShareLink(videoId, `${env.baseURL}/api/users/share?target=app://api/videos/user/${videoId}`)}`,
           url: `file://${localThumbnailPath}`, // Share the local thumbnail image
         };
 

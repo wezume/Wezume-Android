@@ -48,6 +48,14 @@
             <data android:scheme="https" android:host="wezume.com" android:pathPrefix="/reset-password" />
         </intent-filter>
 
+        <!-- app://... links from the share page ("Open in Wezume app") -->
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="app" />
+        </intent-filter>
+
       </activity>
 
     </application>

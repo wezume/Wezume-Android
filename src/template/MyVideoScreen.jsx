@@ -1,3 +1,4 @@
+import getShareLink from './shareLink';
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, Alert,
@@ -43,7 +44,7 @@ const MyVideoScreen = () => {
       if (result.statusCode === 200) {
         await Share.open({
           title: 'My Video Resume',
-          message: `Check out my video resume on wezume\n\n${BASE_URL}/api/users/share?target=app://api/videos/user/${uri}/${videoId}`,
+          message: `Check out my video resume on wezume\n\n${await getShareLink(videoId, `${BASE_URL}/api/users/share?target=app://api/videos/user/${uri}/${videoId}`)}`,
           url: `file://${localPath}`,
         });
       }

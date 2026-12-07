@@ -1,3 +1,4 @@
+import getShareLink from './shareLink';
 import React, { useState, useEffect, useCallback, useRef, memo } from 'react';
 import {
   View,
@@ -186,7 +187,7 @@ const VideoPlayer = memo(({ item, isActive, onLike, isLiked, loggedInUserRole })
 
   const handleShare = useCallback(async () => {
     try {
-      const shareLink = `${env.baseURL}/api/users/share?target=app://api/videos/user/${uri}/${id}`;
+      const shareLink = `${await getShareLink(id, `${env.baseURL}/api/users/share?target=app://api/videos/user/${uri}/${id}`)}`;
 
       await Share.open({
         title: 'Share User Video',

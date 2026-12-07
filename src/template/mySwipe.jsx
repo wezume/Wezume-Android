@@ -1,3 +1,4 @@
+import getShareLink from './shareLink';
 import React, { useState, useEffect, useCallback, useRef, memo } from 'react';
 import {
   View,
@@ -198,7 +199,7 @@ const VideoPlayer = memo(({ item, isActive, onLike, isLiked }) => {
       if (downloadResult.statusCode === 200) {
         const shareOptions = {
           title: 'Share User Video',
-          message: `Check out this video shared by ${firstName}\n\n${BASE_URL}/api/users/share?target=app://api/videos/user/${uri}/${id}`,
+          message: `Check out this video shared by ${firstName}\n\n${await getShareLink(id, `${BASE_URL}/api/users/share?target=app://api/videos/user/${uri}/${id}`)}`,
           url: `file://${localThumbnailPath}`,
         };
 

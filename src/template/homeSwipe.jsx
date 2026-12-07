@@ -1,3 +1,4 @@
+import getShareLink from './shareLink';
 import React, { useState, useEffect, useCallback, useRef, memo } from 'react';
 import {
   View,
@@ -67,6 +68,12 @@ const VideoPlayer = memo(({ item, isActive, onLike, isLiked }) => {
 
   const [likeCount, setLikeCount] = useState(0);
   const [totalScore, setTotalScore] = useState(0);
+  const [canSeeScore, setCanSeeScore] = useState(false);
+  useEffect(() => {
+    AsyncStorage.getItem('jobOption')
+      .then(r => setCanSeeScore(['employer', 'investor', 'placementdrive', 'academy'].includes((r || '').trim().toLowerCase())))
+      .catch(() => {});
+  }, []);
   const [showLinkModal, setShowLinkModal] = useState(false);
 
   const playPauseOpacity = useSharedValue(0);
@@ -193,7 +200,7 @@ const VideoPlayer = memo(({ item, isActive, onLike, isLiked }) => {
 
     try {
       await RNFS.downloadFile({ fromUrl: thumbnail, toFile: localThumbnailPath }).promise;
-      const shareLink = `${env.baseURL}/api/users/share?target=app://api/videos/user/${uri}/${id}`;
+      const shareLink = `${await getShareLink(id, `${env.baseURL}/api/users/share?target=app://api/videos/user/${uri}/${id}`)}`;
       await Share.open({
         title: 'Share User Video',
         message: `Check out this video from ${firstName} on Wezume!\n${shareLink}`,
@@ -329,10 +336,12 @@ const VideoPlayer = memo(({ item, isActive, onLike, isLiked }) => {
                 <MaterialIcons name={likeIcon} size={28} color={isLiked ? '#FF005E' : '#fff'} />
                 <Text style={styles.iconText}>{likeCount}</Text>
               </AnimatedIconButton>
+              {canSeeScore && (
               <AnimatedIconButton onPress={() => navigation.navigate('ScoringScreen', { videoId: id, userId: videoOwnerId })}>
                 <MaterialIcons name={ICON_MAP.STOPWATCH} size={28} color="#fff" />
                 <Text style={styles.iconText}>{totalScore}</Text>
               </AnimatedIconButton>
+              )}
               <AnimatedIconButton onPress={handleShare}>
                 <MaterialIcons name={ICON_MAP.SHARE_ARROW} size={28} color="#fff" />
               </AnimatedIconButton>

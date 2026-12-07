@@ -88,6 +88,12 @@ const VideoPlayer = memo(({ item, isActive, onLike, isLiked }) => {
 
   const [likeCount, setLikeCount] = useState(0);
   const [totalScore, setTotalScore] = useState(0);
+  const [canSeeScore, setCanSeeScore] = useState(false);
+  useEffect(() => {
+    AsyncStorage.getItem('jobOption')
+      .then(r => setCanSeeScore(['employer', 'investor', 'placementdrive', 'academy'].includes((r || '').trim().toLowerCase())))
+      .catch(() => {});
+  }, []);
 
   const playPauseOpacity = useSharedValue(0);
   const likeHeartScale = useSharedValue(0);
@@ -297,11 +303,13 @@ const VideoPlayer = memo(({ item, isActive, onLike, isLiked }) => {
                   />
                   <Text style={styles.iconText}>{likeCount}</Text>
                 </AnimatedIconButton>
+                {canSeeScore && (
                 <AnimatedIconButton onPress={() => navigation.navigate('ScoringScreen', { videoId: id, userId: videoOwnerId })}>
                   {/* Replaced Score (speedometer) with Emoji */}
                   <Emoji unicode={EMOJI.SCORE} size={30} color={'#fff'} />
                   <Text style={styles.iconText}>{totalScore}</Text>
                 </AnimatedIconButton>
+                )}
                 <AnimatedIconButton onPress={handleShare}>
                   {/* Replaced Shares (share) with Emoji */}
                   <Emoji unicode={EMOJI.SHARE} size={30} color={'#fff'} />
