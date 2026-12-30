@@ -143,6 +143,17 @@ const DetailsScreen = () => {
       Alert.alert('Missing info', 'Please enter your email.');
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      Alert.alert('Check your email', 'Please enter a valid email address, like name@gmail.com.');
+      return;
+    }
+    // Phone is unique on the server, so a blank one clashes with other blank accounts
+    let phoneDigits = phone.replace(/\D/g, '');
+    if (phoneDigits.length === 12 && phoneDigits.startsWith('91')) phoneDigits = phoneDigits.slice(2);
+    if (phoneDigits.length !== 10) {
+      Alert.alert('Check your phone', 'Please enter your 10-digit mobile number.');
+      return;
+    }
     if (!password.trim()) {
       Alert.alert('Missing info', 'Please create a password.');
       return;
@@ -153,7 +164,7 @@ const DetailsScreen = () => {
     const formData = new FormData();
     formData.append('firstName', name.trim());
     formData.append('email', email.trim().toLowerCase());
-    formData.append('phoneNumber', phone.trim());
+    formData.append('phoneNumber', phoneDigits);
     formData.append('jobOption', mappedRole);
     formData.append('password', password);
 
@@ -162,14 +173,14 @@ const DetailsScreen = () => {
       await axios.post(
         `${env.baseURL}/api/users/signup/user`,
         formData,
-        { headers: { 'Content-Type': 'multipart/form-data' } },
+        { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 30000 },
       );
 
       // Signup returns a plain string — auto-login to get a real token
       const loginRes = await axios.post(`${env.baseURL}/api/login`, {
         email: email.trim().toLowerCase(),
         password,
-      });
+      }, { timeout: 30000 });
       const { token } = loginRes.data;
 
       if (!token) throw new Error('Account created but login failed. Please sign in manually.');
@@ -177,6 +188,7 @@ const DetailsScreen = () => {
       // Fetch user detail for userId + firstName
       const detailRes = await axios.get(`${env.baseURL}/api/user-detail`, {
         headers: { Authorization: `Bearer ${token}` },
+        timeout: 30000,
       });
       const { userId, firstName: fetchedName, profileUrl, profilePic, verification_status } = detailRes.data ?? {};
 
@@ -193,6 +205,15 @@ const DetailsScreen = () => {
       update({ step: 'done' });
       navigation.navigate('SuccessScreen');
     } catch (err) {
+      if (!err?.response) {
+        // No response: timeout, blocked network, or no connectivity. The account may or may not
+        // have been created, so tell the user to sign in if signup is retried.
+        Alert.alert(
+          'Cannot reach Wezume',
+          'Please check your internet connection and try again. If you are on a college or office Wi-Fi, try mobile data. If you already tapped Sign up once, try signing in instead.'
+        );
+        return;
+      }
       const msg =
         err?.response?.data?.message ||
         err?.response?.data?.error ||

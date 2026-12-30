@@ -63,7 +63,7 @@ const LoginScreen = () => {
     setLoading(true);
 
     try {
-      const loginResponse = await axios.post(`${env.baseURL}/api/login`, { email, password });
+      const loginResponse = await axios.post(`${env.baseURL}/api/login`, { email, password }, { timeout: 30000 });
       const { token, jobOption } = loginResponse.data;
 
       // 1. Log Initial API Response Data
@@ -74,6 +74,7 @@ const LoginScreen = () => {
 
       const userDetailsResponse = await axios.get(`${env.baseURL}/api/user-detail`, {
         headers: { Authorization: `Bearer ${token}` },
+        timeout: 30000,
       });
 
       const userDetails = userDetailsResponse.data;
@@ -143,6 +144,12 @@ const LoginScreen = () => {
               },
             },
           ],
+        );
+      } else if (!error.response) {
+        // No response at all: timeout, blocked network, or no connectivity — not a wrong password
+        Alert.alert(
+          'Cannot reach Wezume',
+          'Please check your internet connection and try again. If you are on a college or office Wi-Fi, try mobile data.'
         );
       } else {
         Alert.alert('Login Failed', 'Invalid email or password!');

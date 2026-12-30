@@ -9,7 +9,7 @@ import LinearGradient from 'react-native-linear-gradient';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import Share from 'react-native-share';
 import RNFS from 'react-native-fs';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useNavigation, useRoute, useIsFocused } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import apiClient from './api';
 
@@ -23,6 +23,7 @@ const WZ = {
 const MyVideoScreen = () => {
   const navigation = useNavigation();
   const route = useRoute();
+  const isFocused = useIsFocused();
   const { videoId, userId, uri, thumbnail, firstName } = route.params || {};
 
   const [isPaused, setIsPaused] = useState(false);
@@ -92,7 +93,7 @@ const MyVideoScreen = () => {
               source={{ uri }}
               style={StyleSheet.absoluteFill}
               resizeMode="cover"
-              paused={isPaused}
+              paused={isPaused || !isFocused}
               repeat
               poster={thumbnail}
               onLoad={() => setIsLoading(false)}

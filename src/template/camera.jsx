@@ -223,9 +223,14 @@ const CameraPage = () => {
       setUploadProgress(100);
 
       if (response.data?.id) {
+        // Home stays underneath so leaving Transcribe goes back to it (Transcribe unmounts,
+        // its player stops); the camera is still dropped from the history.
         navigation.reset({
-          index: 0,
-          routes: [{ name: 'Transcribe', params: { userId, videos: [response.data] } }],
+          index: 1,
+          routes: [
+            { name: 'HomeScreen' },
+            { name: 'Transcribe', params: { userId, videos: [response.data] } },
+          ],
         });
       } else {
         throw new Error('Unexpected server response.');

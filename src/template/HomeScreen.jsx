@@ -358,6 +358,8 @@ const HomeScreen = () => {
   };
 
   const isVerified = verificationStatus === 'verified';
+  // Recruiters/investors/placement must verify; jobseekers can optionally verify from here.
+  const showVerifyUi = verificationRequired || verificationStatus === 'pending';
   // Email verification only applies to recruiter / investor / placement-cell accounts.
 
   useEffect(() => {
@@ -471,7 +473,7 @@ const HomeScreen = () => {
               ))}
             </View>
           )}
-          {!verificationRequired ? null : isVerified ? (
+          {!showVerifyUi ? null : isVerified ? (
             <View style={styles.verifiedPill}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                 <MaterialIcons name="check-circle" size={13} color="#2CC6A1" />

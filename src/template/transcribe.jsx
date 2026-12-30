@@ -5,7 +5,7 @@ import {
   Alert, Platform, StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useNavigation, useRoute, useIsFocused } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Video from 'react-native-video';
 import LinearGradient from 'react-native-linear-gradient';
@@ -23,13 +23,12 @@ const STAGES = [
 ];
 
 function getStageIndex(status) {
-  if (status === 'READY')    return 3;
-  if (status === 'SCORING')  return 2;
-  return 1; // PROCESSING or unknown → transcribing
+  if (status === 'READY')   return 3;
+  if (status === 'SCORING') return 2;
+  return 1;
 }
 
 const StageRow = ({ stage, state }) => {
-  // state: 'done' | 'active' | 'pending'
   const color = state === 'done' ? '#4CD964'
               : state === 'active' ? '#FFC93A'
               : 'rgba(255,255,255,0.25)';
@@ -50,24 +49,26 @@ const stageStyles = StyleSheet.create({
 });
 
 const apiService = {
-  fetchVideo:           (userId)    => apiClient.get(`/api/videos/user/${userId}`),
-  getStatus:            (videoId)   => apiClient.get(`/api/videos/processing-status/${videoId}`),
-  updateTranscription:  (userId, t) =>
+  fetchVideo:          (userId)    => apiClient.get(`/api/videos/user/${userId}`),
+  getStatus:           (videoId)   => apiClient.get(`/api/videos/processing-status/${videoId}`),
+  updateTranscription: (userId, t) =>
     apiClient.put(`/api/videos/${userId}/transcription`,
       { transcription: t },
       { headers: { 'Content-Type': 'application/json' } }
     ),
 };
 
-const VideoPlayer = memo(({ uri }) => (
+// paused when the screen is not visible, so audio never plays behind another screen
+const VideoPlayer = memo(({ uri, paused }) => (
   <View style={styles.videoWrap}>
-    <Video source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" controls />
+    <Video source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" controls paused={paused} />
   </View>
 ));
 
 const TranscribeScreen = () => {
   const navigation  = useNavigation();
   const route       = useRoute();
+  const isFocused   = useIsFocused();
   const [user, setUser]           = useState({ userId: null });
   const [videoData, setVideoData] = useState({ uri: null, transcription: '', id: null, hasVideo: false });
   const [loading, setLoading]     = useState(true);
@@ -94,6 +95,13 @@ const TranscribeScreen = () => {
           if (initial !== 'READY') {
             await AsyncStorage.setItem('pendingVideoProcessing', JSON.stringify({ videoId: v.id, status: initial }));
           }
+        } else if (route.params?.videoId) {
+          // Navigated from banner tap — load fresh from status API
+          const vId = route.params.videoId;
+          const res = await apiService.getStatus(vId);
+          setVideoData({ uri: res.data.videoUrl || null, hasVideo: !!res.data.videoUrl, id: Number(vId), transcription: res.data.transcription || '' });
+          setProcessingStatus(res.data.status || 'SCORING');
+          setVideoReady(res.data.videoReady || false);
         } else {
           const res = await apiService.fetchVideo(userId);
           if (res.data?.videoUrl) {
@@ -154,7 +162,11 @@ const TranscribeScreen = () => {
     }
   }, [user.userId, newTranscription]);
 
-  const goHome = useCallback(() => navigation.navigate('HomeScreen'), [navigation]);
+  // Go back to the tabs underneath instead of pushing a second copy on top of this screen
+  const goHome = useCallback(() => {
+    if (navigation.canGoBack()) navigation.goBack();
+    else navigation.reset({ index: 0, routes: [{ name: 'HomeScreen' }] });
+  }, [navigation]);
 
   const goAIReview = useCallback(() => {
     navigation.navigate('Test', { videoId: videoData.id, userId: user.userId });
@@ -189,7 +201,7 @@ const TranscribeScreen = () => {
 
         {/* Video */}
         {videoData.hasVideo && videoData.uri && videoReady
-          ? <VideoPlayer uri={videoData.uri} />
+          ? <VideoPlayer uri={videoData.uri} paused={!isFocused} />
           : (
             <View style={styles.noVideoWrap}>
               <MaterialIcons name="videocam-off" size={52} color="rgba(255,255,255,0.35)" />
@@ -234,7 +246,7 @@ const TranscribeScreen = () => {
 
       </SafeAreaView>
 
-      {/* Transcript modal */}
+      {/* Edit transcript modal */}
       <Modal visible={isModalVisible} animationType="slide" transparent>
         <TouchableWithoutFeedback onPress={() => setModalVisible(false)}>
           <View style={styles.modalOverlay}>
