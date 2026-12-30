@@ -27,6 +27,7 @@ const RecruiterDashboard = () => {
 
   const [userName, setUserName] = useState("");
   const [profileImage, setProfileImage] = useState(null);
+  const [isAdmin, setIsAdmin] = useState(false);
 
   const [jobIdList] = useState(["JOB-1001", "JOB-1002", "JOB-1003", "JOB-1004"]);
   const [selectedJobId, setSelectedJobId] = useState("JOB-1001");
@@ -57,6 +58,7 @@ const RecruiterDashboard = () => {
     const loadUserInfo = async () => {
       setUserName((await AsyncStorage.getItem("firstName")) || "");
       setProfileImage((await AsyncStorage.getItem("profileUrl")) || null);
+      setIsAdmin(((await AsyncStorage.getItem("email")) || "").trim().toLowerCase() === "pitch@wezume.com");
     };
     loadUserInfo();
   }, []);
@@ -87,6 +89,12 @@ const RecruiterDashboard = () => {
       colors: ["#4b79ff", "#70b0ff"],
       onPress: () => navigation.navigate("profile"),
     },
+    ...(isAdmin ? [{
+      label: "Analytics",
+      icon: "insights",
+      colors: ["#6a4ce2", "#9887ef"],
+      onPress: () => navigation.navigate("AnalyticScreen"),
+    }] : []),
   ];
 
   return (

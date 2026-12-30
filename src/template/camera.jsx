@@ -313,6 +313,14 @@ const CameraPage = () => {
         </TouchableOpacity>
       </View>
 
+      {!isRecording && !videoPath && (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 20, right: 20, bottom: 150, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 12, padding: 10 }}>
+          <Text style={{ color: '#fff', fontSize: 13, textAlign: 'center' }}>
+            Tip: say your role, skills and tools by name. Recruiters search by these words.
+          </Text>
+        </View>
+      )}
+
       {isRecording && (
         <View style={styles.timerContainer}>
           <Text style={styles.timerText}>{`00:${currentTimer.toString().padStart(2, '0')}`}</Text>

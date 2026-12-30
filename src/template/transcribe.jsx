@@ -76,6 +76,7 @@ const TranscribeScreen = () => {
   const [videoReady, setVideoReady] = useState(false);
   const [isModalVisible, setModalVisible] = useState(false);
   const [newTranscription, setNewTranscription] = useState('');
+  const [transcriptChecked, setTranscriptChecked] = useState(true);
   const pollRef = useRef(null);
 
   // ── load initial data ────────────────────────────────────────────────────────
@@ -128,8 +129,9 @@ const TranscribeScreen = () => {
     pollRef.current = setInterval(async () => {
       try {
         const res = await apiService.getStatus(videoData.id);
-        const { status, videoReady: vr, videoUrl } = res.data;
+        const { status, videoReady: vr, videoUrl, transcription } = res.data;
         setProcessingStatus(status);
+        if (transcription) setVideoData(prev => ({ ...prev, transcription }));
         if (vr) {
           setVideoReady(true);
           if (videoUrl) setVideoData(prev => ({ ...prev, uri: videoUrl }));
@@ -145,6 +147,18 @@ const TranscribeScreen = () => {
     return () => clearInterval(pollRef.current);
   }, [videoData.id, processingStatus]);
 
+  // Has the user checked this video's transcript? (it feeds recruiter search)
+  useEffect(() => {
+    if (!videoData.id) return;
+    AsyncStorage.getItem(`transcriptChecked_${videoData.id}`)
+      .then(v => setTranscriptChecked(!!v)).catch(() => {});
+  }, [videoData.id]);
+
+  const markTranscriptChecked = useCallback(() => {
+    setTranscriptChecked(true);
+    if (videoData.id) AsyncStorage.setItem(`transcriptChecked_${videoData.id}`, '1').catch(() => {});
+  }, [videoData.id]);
+
   const handleOpenTranscript = useCallback(() => {
     setNewTranscription(videoData.transcription || '');
     setModalVisible(true);
@@ -156,6 +170,7 @@ const TranscribeScreen = () => {
       await apiService.updateTranscription(user.userId, newTranscription);
       setVideoData(prev => ({ ...prev, transcription: newTranscription }));
       setModalVisible(false);
+      markTranscriptChecked();
       Alert.alert('Saved', 'Transcription updated.');
     } catch {
       Alert.alert('Error', 'Failed to update transcription.');
@@ -220,9 +235,29 @@ const TranscribeScreen = () => {
           })}
         </View>
 
+        {/* Transcript check: recruiters search by these words */}
+        {!!videoData.transcription && !transcriptChecked && (
+          <View style={styles.processingCard}>
+            <Text style={styles.processingTitle}>Check your transcript</Text>
+            <Text style={{ color: '#fff', fontSize: 13, lineHeight: 18 }}>
+              Recruiters find you by the words you said. Fix any names, skills or tools the AI heard wrong.
+            </Text>
+            <View style={{ flexDirection: 'row', marginTop: 12, gap: 10 }}>
+              <TouchableOpacity style={styles.secondaryBtn} onPress={handleOpenTranscript} activeOpacity={0.8}>
+                <MaterialIcons name="edit" size={18} color="#fff" />
+                <Text style={styles.secondaryBtnText}>Check transcript</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.secondaryBtn} onPress={markTranscriptChecked} activeOpacity={0.8}>
+                <MaterialIcons name="check" size={18} color="#4CD964" />
+                <Text style={styles.secondaryBtnText}>Looks good</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
         {/* Bottom bar */}
         <View style={styles.bottomBar}>
-          {!isReady && (
+          {!isReady && !!videoData.transcription && (
             <TouchableOpacity style={styles.secondaryBtn} onPress={handleOpenTranscript} activeOpacity={0.8}>
               <MaterialIcons name="edit" size={18} color="#fff" />
               <Text style={styles.secondaryBtnText}>Edit Transcript</Text>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavigationContainer } from '@react-navigation/native';
+import { updateSecureScreen } from './src/template/secureScreen';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Linking, PermissionsAndroid, Platform, TouchableOpacity, View, Text, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -214,7 +215,9 @@ const App = () => {
     <GestureHandlerRootView>
       <SafeAreaProvider>
         <OnboardingProvider>
-          <NavigationContainer ref={navigationRef}>
+          <NavigationContainer
+            ref={navigationRef}
+            onStateChange={() => updateSecureScreen(navigationRef.current?.getCurrentRoute()?.name)}>
             <Stack.Navigator screenOptions={{ headerShown: false }}>
               <Stack.Screen name="Initial" component={Initial} />
               <Stack.Screen name="OnboardingScreen" component={OnboardingScreen} />

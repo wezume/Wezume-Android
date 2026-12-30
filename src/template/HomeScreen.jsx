@@ -25,6 +25,8 @@ import { useNavigation, useIsFocused } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import apiClient from './api';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
+import VideoPrivacyToggle from './VideoPrivacyToggle';
+import SuggestedVideos from './SuggestedVideos';
 
 const WZ = {
   blue: '#1E9BD7', blueDeep: '#0E5A8E', blueLight: '#E6F5FB',
@@ -165,6 +167,7 @@ const HomeScreen = () => {
   const [verificationRequired, setVerificationRequired] = useState(false);
   const [resendSent, setResendSent] = useState(false);
   const [aiInsight, setAiInsight] = useState(null); // { headline, topTag, bottomTag }
+  const [videoPrivate, setVideoPrivate] = useState(false);
 
   const refreshVerificationStatus = useCallback(async () => {
     try {
@@ -175,6 +178,7 @@ const HomeScreen = () => {
         await AsyncStorage.setItem('verification_status', String(d.verification_status));
       }
       setVerificationRequired(d.verification_required === true);
+      setVideoPrivate(d.videoPrivate === true);
       const fields = [
         d.firstName || d.name,
         d.education,
@@ -380,6 +384,18 @@ const HomeScreen = () => {
               clearInterval(processingPollRef.current);
               await AsyncStorage.removeItem('pendingVideoProcessing');
               setVideoProcessing(null);
+              // Transcript feeds search: ask once to check it (skipped if already checked)
+              const checked = await AsyncStorage.getItem(`transcriptChecked_${pending.videoId}`);
+              if (!checked) {
+                Alert.alert(
+                  'Your video is ready',
+                  'Recruiters find you by the words in your transcript. Take a few seconds to check it.',
+                  [
+                    { text: 'Later', style: 'cancel' },
+                    { text: 'Check now', onPress: () => navigation.navigate('Transcribe', { videoId: pending.videoId }) },
+                  ],
+                );
+              }
             }
           } catch (_) {}
         }, 8000);
@@ -493,6 +509,7 @@ const HomeScreen = () => {
               </View>
             </TouchableOpacity>
           )}
+          <VideoPrivacyToggle value={videoPrivate} />
         </View>
 
         {/* AI Insight tile */}
@@ -562,6 +579,8 @@ const HomeScreen = () => {
             scrollEnabled={false}
           />
         )}
+
+        <SuggestedVideos />
       </ScrollView>
 
     </View>

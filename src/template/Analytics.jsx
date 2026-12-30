@@ -1,359 +1,187 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-    View,
-    Text,
-    Image,
-    TouchableOpacity,
-    StyleSheet,
-    ImageBackground,
-    ScrollView,
+  View, Text, ScrollView, StyleSheet, TouchableOpacity, ActivityIndicator,
+  RefreshControl, Dimensions, Platform, StatusBar,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-// Removed: import Back from 'react-native-vector-icons/AntDesign';
-import { useRoute } from '@react-navigation/native';
-import axios from 'axios';
-import { Buffer } from 'buffer';
-import env from './env';
+import { PieChart } from 'react-native-chart-kit';
+import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
+import apiClient from './api';
 
-// --- Unicode Emoji/Symbol Constant ---
-const BACK_ICON = '\u2B05'; // Leftwards Black Arrow
-// --- End Unicode Emoji/Symbol Constant ---
+// Admin analytics (pitch@wezume.com). One call: /api/admin/analytics.
 
-const Analytic = () => {
-    const navigation = useNavigation();
-    const [totalVideos, setTotalVideos] = useState(0);
-    const [totalRecruiters, setTotalRecruiters] = useState(0);
-    const [totalUsers, setTotalUsers] = useState(0);
-    const [users, setUsers] = useState([]);
-    const [recruiters, setRecruiters] = useState([]);
-    const [loading, setLoading] = useState(true);
+// Fixed categorical order (validated palette); "Others" is always gray and last.
+const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+const OTHERS_COLOR = '#A7B1BE';
+const MAX_SLICES = 8;
 
-    useEffect(() => {
-        const fetchTotalVideos = async () => {
-            try {
-                const response = await axios.get(
-                    `https://app.wezume.in/api/videos/video-count`,
-                );
-                setTotalVideos(response.data);
-                console.log(response.data);
-            } catch (error) {
-                console.error('Error fetching score:', error);
-            } finally {
-                setLoading(false);
-            }
-        };
+const INK = '#0B1623';
+const INK2 = '#4A5A70';
+const CHART_SIZE = Math.min(200, Dimensions.get('window').width - 64);
 
-        const fetchTotalUser = async () => {
-            try {
-                const response = await axios.get(
-                    `https://app.wezume.in/users/signup-count`,
-                );
-                setTotalUsers(response.data);
-                console.log(response.data);
-            } catch (error) {
-                console.error('Error fetching score:', error);
-            } finally {
-                setLoading(false);
-            }
-        };
+const TOTALS = [
+  ['users', 'Users'],
+  ['videos', 'Videos'],
+  ['recruiters', 'Recruiters & investors'],
+  ['placementCells', 'Placement cells'],
+  ['privateVideos', 'Private videos'],
+  ['signupsThisWeek', 'Signups this week'],
+];
 
-        const fetchTotalRecruiters = async () => {
-            try {
-                const response = await axios.get(
-                    `https://app.wezume.in/users/recruiters-count`,
-                );
-                setTotalRecruiters(response.data);
-                console.log(response.data);
-            } catch (error) {
-                console.error('Error fetching score:', error);
-            } finally {
-                setLoading(false);
-            }
-        };
+const CHARTS = [
+  ['userType', 'Users by type'],
+  ['role', 'Function (from what they said in their video)'],
+  ['degree', 'Degree'],
+  ['industry', 'Industry'],
+  ['videoStatus', 'Video status'],
+];
 
-        const fetchActiveUsers = async () => {
-            try {
-                const res = await axios.get('https://app.wezume.in/api/weekly-active-users');
-                setUsers(res.data);
-            } catch (error) {
-                console.error('Failed to fetch active users:', error);
-            } finally {
-                setLoading(false);
-            }
-        };
+// Keeps the largest slices, folds the rest (and any "Others") into one gray slice at the end.
+const toSlices = (rows = []) => {
+  const others = rows.filter(r => r.label === 'Others').reduce((s, r) => s + r.count, 0);
+  const named = rows.filter(r => r.label !== 'Others' && r.count > 0);
+  const kept = named.slice(0, others > 0 || named.length > MAX_SLICES ? MAX_SLICES - 1 : MAX_SLICES);
+  const rest = named.slice(kept.length).reduce((s, r) => s + r.count, 0) + others;
+  const slices = kept.map((r, i) => ({ label: r.label, count: r.count, color: SERIES[i] }));
+  if (rest > 0) slices.push({ label: 'Others', count: rest, color: OTHERS_COLOR });
+  return slices;
+};
 
-        const fetchRecruiters = async () => {
-            try {
-                const res = await axios.get('https://app.wezume.in/users/recruiters'); // Replace <YOUR_IP>
-                setRecruiters(res.data);
-            } catch (error) {
-                console.error('Failed to fetch recruiters:', error);
-            } finally {
-                setLoading(false);
-            }
-        };
+const PieCard = ({ title, rows }) => {
+  const slices = toSlices(rows);
+  const total = slices.reduce((s, r) => s + r.count, 0);
+  if (total === 0) return null;
+  return (
+    <View style={styles.card}>
+      <Text style={styles.cardTitle}>{title}</Text>
+      <View style={styles.pieWrap}>
+        <PieChart
+          data={slices.map(s => ({ name: s.label, population: s.count, color: s.color }))}
+          width={CHART_SIZE}
+          height={CHART_SIZE}
+          accessor="population"
+          backgroundColor="transparent"
+          paddingLeft={String(CHART_SIZE / 4)}
+          hasLegend={false}
+          chartConfig={{ color: () => INK }}
+        />
+      </View>
+      {slices.map(s => (
+        <View key={s.label} style={styles.legendRow}>
+          <View style={[styles.swatch, { backgroundColor: s.color }]} />
+          <Text style={styles.legendLabel} numberOfLines={1}>{s.label}</Text>
+          <Text style={styles.legendValue}>{s.count}</Text>
+          <Text style={styles.legendPct}>{Math.round((s.count / total) * 100)}%</Text>
+        </View>
+      ))}
+    </View>
+  );
+};
 
+const AnalyticScreen = () => {
+  const navigation = useNavigation();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
 
-        fetchTotalVideos();
-        fetchTotalUser();
-        fetchRecruiters();
-        fetchTotalRecruiters();
-        fetchActiveUsers();
-    }, []);
+  const load = useCallback(async () => {
+    try {
+      const res = await apiClient.get('/api/admin/analytics');
+      setData(res.data);
+      setError(null);
+    } catch (e) {
+      setError(e?.response?.status === 403 ? 'Analytics is for the admin account only.' : 'Could not load analytics.');
+    }
+  }, []);
 
-    return (
-        <>
-            <ImageBackground
-                source={require('./assets/login.jpg')}
-                style={styles.bodycont}>
-                <TouchableOpacity onPress={() => navigation.goBack()}>
-                    {/* Replaced Back icon with Unicode symbol */}
-                    <Text style={[styles.backoption, {fontSize: 24, color: '#ccc'}]}>
-                        {BACK_ICON}
-                    </Text>
-                </TouchableOpacity>
-            </ImageBackground>
-            <View style={styles.container}>
-                {/* Header with Profile Picture */}
-                <View style={styles.section}>
-                    <View style={{ marginTop: '4%', marginLeft: '3%', marginRight: '3%' }}>
-                        <View
-                            style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                            <Text style={{ color: '#71797E', fontSize: 16, fontWeight: '600' }}>
-                                Users
-                            </Text>
-                            <Text style={{ color: '#71797E', fontSize: 15, fontWeight: '600' }}>{totalUsers}/1k</Text>
-                        </View>
-                        <View
-                            style={{
-                                marginTop: 6,
-                                height: 10,
-                                backgroundColor: '#E0E0E0',
-                                borderRadius: 5,
-                                overflow: 'hidden',
-                            }}>
-                            <View
-                                style={{
-                                    width: `${(totalUsers / 1000) * 100}%`,  // Corrected the template literal syntax
-                                    height: '100%',
-                                    backgroundColor: totalUsers < 300 ? 'red' : totalUsers <= 700 ? 'orange' : 'green',
-                                }}
-                            />
-                        </View>
+  useEffect(() => { load(); }, [load]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  }, [load]);
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
+          <MaterialIcons name="arrow-back" size={22} color={INK} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Analytics</Text>
+      </View>
+
+      {!data && !error ? (
+        <ActivityIndicator size="large" color="#1E9BD7" style={{ marginTop: 60 }} />
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
+          {error && <Text style={styles.error}>{error}</Text>}
+
+          {data && (
+            <>
+              <View style={styles.tiles}>
+                {TOTALS.map(([key, label]) => (
+                  <View key={key} style={styles.tile}>
+                    <Text style={styles.tileValue}>{data.totals?.[key] ?? 0}</Text>
+                    <Text style={styles.tileLabel}>{label}</Text>
+                  </View>
+                ))}
+              </View>
+
+              {CHARTS.map(([key, title]) => (
+                <PieCard key={key} title={title} rows={data.charts?.[key]} />
+              ))}
+
+              {data.topActive?.length > 0 && (
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Most active this week</Text>
+                  {data.topActive.map((u, i) => (
+                    <View key={i} style={styles.legendRow}>
+                      <Text style={styles.legendLabel} numberOfLines={1}>{(u.name || '').trim()}</Text>
+                      <Text style={styles.legendPct}>{u.jobOption}</Text>
+                      <Text style={styles.legendValue}>{u.activeTime}</Text>
                     </View>
-                    <View style={{ marginTop: '4%', marginLeft: '3%', marginRight: '3%' }}>
-                        <View
-                            style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                            <Text style={{ color: '#71797E', fontSize: 16, fontWeight: '600' }}>
-                                Videos
-                            </Text>
-                            <Text style={{ color: '#71797E', fontSize: 15, fontWeight: '600' }}>{totalVideos}/1K</Text>
-                        </View>
-                        <View
-                            style={{
-                                marginTop: 6,
-                                height: 10,
-                                backgroundColor: '#E0E0E0',
-                                borderRadius: 5,
-                                overflow: 'hidden',
-                            }}>
-                            <View
-                                style={{
-                                    width: `${(totalVideos / 1000) * 100}%`,  // Corrected the template literal syntax
-                                    height: '100%',
-                                    backgroundColor: totalVideos < 300 ? 'red' : totalVideos <= 700 ? 'orange' : 'green',
-                                }}
-                            />
-                        </View>
-                    </View>
-                    <View style={{ marginTop: '4%', marginLeft: '3%', marginRight: '3%' }}>
-                        <View
-                            style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                            <Text style={{ color: '#71797E', fontSize: 16, fontWeight: '600' }}>
-                                Recruiters
-                            </Text>
-                            <Text style={{ color: '#71797E', fontSize: 15, fontWeight: '600' }}>{totalRecruiters}/1K</Text>
-                        </View>
-                        <View
-                            style={{
-                                marginTop: 6,
-                                height: 10,
-                                backgroundColor: '#E0E0E0',
-                                borderRadius: 5,
-                                overflow: 'hidden',
-                            }}>
-                            <View
-                                style={{
-                                    width: `${(totalRecruiters / 1000) * 100}%`,  // Corrected the template literal syntax
-                                    height: '100%',
-                                    backgroundColor: totalRecruiters < 300 ? 'red' : totalRecruiters <= 700 ? 'orange' : 'green',
-                                }}
-                            />
-                        </View>
-                    </View>
+                  ))}
                 </View>
-                <View style={{height: '37%',paddingBottom: 20,}}>
-
-                    {/* User Activity Log */}
-                    <View style={{ marginBottom: 30 ,height:'90%'}}>
-                        <Text style={{ fontSize: 18, fontWeight: '700', marginBottom: 10, color: '#333' }}>
-                            User Activity Log
-                        </Text>
-
-                        {/* Header */}
-                        <View
-                            style={{
-                                flexDirection: 'row',
-                                backgroundColor: '#E8E8E8',
-                                paddingVertical: 8,
-                                paddingHorizontal: 5,
-                                borderTopLeftRadius: 6,
-                                borderTopRightRadius: 6,
-                            }}
-                        >
-                            <Text style={{ flex: 2, fontWeight: '600', color: '#333' }}>User ID</Text>
-                            <Text style={{ flex: 2, fontWeight: '600', color: '#333' }}>Name</Text>
-                            <Text style={{ flex: 2, fontWeight: '600', color: '#333' }}>Job Option</Text>
-                            <Text style={{ flex: 2, fontWeight: '600', color: '#333' }}>Active Time</Text>
-                            <Text style={{ flex: 2, fontWeight: '600', color: '#333' }}>Lastactive Time</Text>
-                        </View>
-
-                        {/* Scrollable Rows */}
-                        <ScrollView style={{ maxHeight: 300 }}>
-                            {users.map((item, index) => (
-                                <View
-                                    key={item.userId}
-                                    style={{
-                                        flexDirection: 'row',
-                                        backgroundColor: index % 2 === 0 ? '#F9F9F9' : '#FFFFFF',
-                                        paddingVertical: 8,
-                                        paddingHorizontal: 5,
-                                        borderBottomWidth: 1,
-                                        borderBottomColor: '#DDD',
-                                    }}
-                                >
-                                    <Text style={{ flex: 2, color: '#000' }}>{item.userId}</Text>
-                                    <Text style={{ flex: 2, color: '#000' }}>{item.name}</Text>
-                                    <Text style={{ flex: 2, color: '#000' }}>{item.jobOption}</Text>
-                                    <Text style={{ flex: 2, color: '#000' }}>{item.formattedTime}</Text>
-                                    <Text style={{ flex: 2, color: '#000' }}>{item.lastActiveTime}</Text>
-                                </View>
-                            ))}
-                        </ScrollView>
-                    </View>
-
-                    {/* Recruiter Log */}
-                    <View style={{height: '100%'}}>
-                        <Text style={{ fontSize: 18, fontWeight: '700', marginBottom: 10, color: '#333' }}>
-                            Recruiter Log
-                        </Text>
-
-                        {/* Header */}
-                        <View
-                            style={{
-                                flexDirection: 'row',
-                                backgroundColor: '#E8E8E8',
-                                paddingVertical: 8,
-                                paddingHorizontal: 5,
-                                borderTopLeftRadius: 6,
-                                borderTopRightRadius: 6,
-                            }}
-                        >
-                            <Text style={{ flex: 2, fontWeight: '600', color: '#333' }}>User ID</Text>
-                            <Text style={{ flex: 2, fontWeight: '600', color: '#333' }}>Name</Text>
-                            <Text style={{ flex: 2, fontWeight: '600', color: '#333' }}>Job Option</Text>
-                            <Text style={{ flex: 2, fontWeight: '600', color: '#333' }}>Company</Text>
-                        </View>
-
-                        {/* Scrollable Rows */}
-                        <ScrollView style={{ maxHeight: 300 }}>
-                            {recruiters.map((item, index) => (
-                                <View
-                                    key={item.id}
-                                    style={{
-                                        flexDirection: 'row',
-                                        backgroundColor: index % 2 === 0 ? '#F9F9F9' : '#FFFFFF',
-                                        paddingVertical: 8,
-                                        paddingHorizontal: 5,
-                                        borderBottomWidth: 1,
-                                        borderBottomColor: '#DDD',
-                                    }}
-                                >
-                                    <Text style={{ flex: 2, color: '#000' }}>{item.id}</Text>
-                                    <Text style={{ flex: 2, color: '#000' }}>{item.firstName}</Text>
-                                    <Text style={{ flex: 2, color: '#000' }}>{item.jobOption}</Text>
-                                    <Text style={{ flex: 2, color: '#000' }}>{item.currentEmployer}</Text>
-                                </View>
-                            ))}
-                        </ScrollView>
-                    </View>
-                </View>
-            </View >
-        </>
-    );
+              )}
+            </>
+          )}
+        </ScrollView>
+      )}
+    </View>
+  );
 };
 
 const styles = StyleSheet.create({
-    bodycont: {
-        flex: 1.5,
-        resizeMode: 'cover',
-        width: '100%',
-    },
-    container: {
-        flex: 9,
-        padding: 20,
-        backgroundColor: '#f7f8fc',
-    },
-    header: {
-        alignItems: 'center',
-        marginBottom: 20,
-        marginTop: '-23%',
-    },
-    profileImage: {
-        width: 100,
-        height: 100,
-        borderRadius: 50,
-        marginBottom: 10,
-        elevation: 5,
-    },
-    profileName: {
-        marginTop: '-2%',
-        fontSize: 24,
-        fontWeight: 'bold',
-        color: 'black',
-    },
-    jobTitle: {
-        fontSize: 16,
-        color: 'gray',
-    },
-    section: {
-        marginBottom: 15,
-        backgroundColor: '#ffffff',
-        height: '27%',
-        width: '100%',
-        borderRadius: 10,
-        elevation: 5,
-    },
-    section2: {
-        marginBottom: 15,
-        backgroundColor: '#ffffff',
-        height: '30%',
-        width: '100%',
-        borderRadius: 10,
-        elevation: 5,
-    },
-    backoption: {
-        // Re-styled as a Text component
-        padding: 10,
-        marginLeft: '3%',
-        marginTop: '5%',
-        // The color and size from the original icon are applied inline in the component
-    },
-    trophy: {
-        padding: 10,
-    },
-
-
+  container: {
+    flex: 1, backgroundColor: '#F4F8FC',
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 50,
+  },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10 },
+  backBtn: { padding: 6, marginRight: 6 },
+  headerTitle: { fontSize: 20, fontWeight: '800', color: INK },
+  scroll: { padding: 16, paddingBottom: 40 },
+  error: { color: '#C0392B', textAlign: 'center', marginVertical: 20 },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  tile: {
+    width: '48%', backgroundColor: '#fff', borderRadius: 14, padding: 14, marginBottom: 12,
+    borderWidth: 1, borderColor: '#E5ECF3',
+  },
+  tileValue: { fontSize: 24, fontWeight: '800', color: INK },
+  tileLabel: { fontSize: 12, color: INK2, marginTop: 2 },
+  card: {
+    backgroundColor: '#fff', borderRadius: 16, padding: 16, marginTop: 4, marginBottom: 12,
+    borderWidth: 1, borderColor: '#E5ECF3',
+  },
+  cardTitle: { fontSize: 15, fontWeight: '700', color: INK, marginBottom: 6 },
+  pieWrap: { alignItems: 'center', marginVertical: 4 },
+  legendRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 5 },
+  swatch: { width: 12, height: 12, borderRadius: 3, marginRight: 8 },
+  legendLabel: { flex: 1, fontSize: 13, color: INK },
+  legendValue: { fontSize: 13, fontWeight: '700', color: INK, marginLeft: 8, minWidth: 36, textAlign: 'right' },
+  legendPct: { fontSize: 12, color: INK2, marginLeft: 8, minWidth: 36, textAlign: 'right' },
 });
 
-export default Analytic;
+export default AnalyticScreen;

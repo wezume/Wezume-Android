@@ -63,7 +63,7 @@ const AnimatedIconButton = ({ onPress, children }) => {
   );
 };
 
-const VideoPlayer = memo(({ item, isActive, onLike, isLiked, loggedInUserRole }) => {
+const VideoPlayer = memo(({ item, isActive, onLike, isLiked, loggedInUserRole, isAdmin }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [isPaused, setIsPaused] = useState(false);
   const [error, setError] = useState(null);
@@ -305,6 +305,12 @@ const VideoPlayer = memo(({ item, isActive, onLike, isLiked, loggedInUserRole })
                     <MaterialIcons name={ICON_MAP.SPEEDOMETER} size={28} color="#fff" />
                     <Text style={styles.iconText}>{totalScore}</Text>
                   </AnimatedIconButton>
+                  {isAdmin && (
+                    <AnimatedIconButton onPress={() => navigation.navigate('Test', { videoId: id, userId: videoOwnerId })}>
+                      <MaterialIcons name="insights" size={28} color="#fff" />
+                      <Text style={styles.iconText}>Feedback</Text>
+                    </AnimatedIconButton>
+                  )}
                   <AnimatedIconButton onPress={() => setShowLinkModal(true)}>
                     <MaterialIcons name={ICON_MAP.LINK} size={28} color="#fff" />
                   </AnimatedIconButton>
@@ -377,7 +383,7 @@ const HomeSwipe = () => {
   const isFocused = useIsFocused();
 
   const [videos] = useState(route.params?.allvideos || []);
-  const [user, setUser] = useState({ userId: null, firstName: '', jobOption: null });
+  const [user, setUser] = useState({ userId: null, firstName: '', jobOption: null, isAdmin: false });
   const [activeVideoIndex, setActiveVideoIndex] = useState(route.params?.index || 0);
   const [likedStatus, setLikedStatus] = useState({});
 
@@ -386,9 +392,10 @@ const HomeSwipe = () => {
       const apiUserIdStr = await AsyncStorage.getItem('userId');
       const apiFirstName = await AsyncStorage.getItem('firstName');
       const jobOption = await AsyncStorage.getItem('jobOption');
+      const email = ((await AsyncStorage.getItem('email')) || '').trim().toLowerCase();
       if (apiUserIdStr) {
         const parsedUserId = parseInt(apiUserIdStr, 10);
-        setUser({ userId: parsedUserId, firstName: apiFirstName, jobOption });
+        setUser({ userId: parsedUserId, firstName: apiFirstName, jobOption, isAdmin: email === 'pitch@wezume.com' });
         fetchLikeStatus(parsedUserId);
       }
     };
@@ -432,8 +439,9 @@ const HomeSwipe = () => {
       onLike={handleLike}
       isLiked={!!likedStatus[item.id]}
       loggedInUserRole={user.jobOption}
+      isAdmin={user.isAdmin}
     />
-  ), [isFocused, activeVideoIndex, handleLike, likedStatus, user.jobOption]);
+  ), [isFocused, activeVideoIndex, handleLike, likedStatus, user.jobOption, user.isAdmin]);
 
   useEffect(() => {
     const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
