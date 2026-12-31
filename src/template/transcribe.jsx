@@ -1,4 +1,7 @@
-import React, { useState, useEffect, useCallback, useRef, memo } from 'react';
+// Progress screen for the user's own video: upload %, the processing steps, a paused preview,
+// transcript check / edit and the AI review button. All data comes from the shared state in
+// myVideo.js, so this screen, Home and My Takes always agree.
+import React, { useState, useEffect, useCallback, memo } from 'react';
 import {
   View, StyleSheet, TouchableOpacity, TouchableWithoutFeedback,
   Text, ActivityIndicator, Modal, TextInput,
@@ -10,25 +13,22 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Video from 'react-native-video';
 import LinearGradient from 'react-native-linear-gradient';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
-import apiClient from './api';
+import {
+  useMyVideo, loadMyVideo, localPreviewUri, retryUpload, discardFailedUpload,
+  saveTranscript, transcriptLooksGood,
+} from './myVideo';
 
 const INK = '#0B1623';
-const POLL_INTERVAL = 5000;
 
 const STAGES = [
-  { key: 'uploaded',      label: 'Video uploaded',         icon: 'cloud-done' },
-  { key: 'transcribing',  label: 'Analysing your speech…', icon: 'mic' },
-  { key: 'scoring',       label: 'Calculating AI score…',  icon: 'auto-awesome' },
-  { key: 'ready',         label: 'AI Score ready!',        icon: 'check-circle' },
+  { key: 'uploading',  label: 'Uploading video',        icon: 'cloud-upload' },
+  { key: 'processing', label: 'Analysing your speech',  icon: 'mic' },
+  { key: 'scoring',    label: 'Calculating AI score',   icon: 'auto-awesome' },
+  { key: 'ready',      label: 'AI score ready',         icon: 'check-circle' },
 ];
+const stageIndex = (status) => Math.max(0, STAGES.findIndex(st => st.key === status));
 
-function getStageIndex(status) {
-  if (status === 'READY')   return 3;
-  if (status === 'SCORING') return 2;
-  return 1;
-}
-
-const StageRow = ({ stage, state }) => {
+const StageRow = ({ label, icon, state }) => {
   const color = state === 'done' ? '#4CD964'
               : state === 'active' ? '#FFC93A'
               : 'rgba(255,255,255,0.25)';
@@ -36,8 +36,8 @@ const StageRow = ({ stage, state }) => {
     <View style={stageStyles.row}>
       {state === 'active'
         ? <ActivityIndicator size="small" color={color} style={stageStyles.icon} />
-        : <MaterialIcons name={stage.icon} size={20} color={color} style={stageStyles.icon} />}
-      <Text style={[stageStyles.label, { color }]}>{stage.label}</Text>
+        : <MaterialIcons name={state === 'done' ? 'check-circle' : icon} size={20} color={color} style={stageStyles.icon} />}
+      <Text style={[stageStyles.label, { color }]}>{label}</Text>
     </View>
   );
 };
@@ -47,16 +47,6 @@ const stageStyles = StyleSheet.create({
   icon:  { width: 24, marginRight: 10 },
   label: { fontSize: 15, fontWeight: '600' },
 });
-
-const apiService = {
-  fetchVideo:          (userId)    => apiClient.get(`/api/videos/user/${userId}`),
-  getStatus:           (videoId)   => apiClient.get(`/api/videos/processing-status/${videoId}`),
-  updateTranscription: (userId, t) =>
-    apiClient.put(`/api/videos/${userId}/transcription`,
-      { transcription: t },
-      { headers: { 'Content-Type': 'application/json' } }
-    ),
-};
 
 // Starts paused (tap to play) and pauses when the screen is not visible, so audio never
 // plays on its own or behind another screen.
@@ -74,162 +64,56 @@ const VideoPlayer = memo(({ uri, paused }) => {
   );
 });
 
-// Home shows the "Analysing…" banner while this is set.
-const markPending = (videoId, status) => {
-  if (videoId && status !== 'READY' && status !== 'ERROR') {
-    AsyncStorage.setItem('pendingVideoProcessing', JSON.stringify({ videoId, status })).catch(() => {});
-  }
-};
-
 const TranscribeScreen = () => {
-  const navigation  = useNavigation();
-  const route       = useRoute();
-  const isFocused   = useIsFocused();
-  const [user, setUser]           = useState({ userId: null });
-  const [videoData, setVideoData] = useState({ uri: null, transcription: '', id: null, hasVideo: false });
-  const [loading, setLoading]     = useState(true);
-  const [processingStatus, setProcessingStatus] = useState('PROCESSING');
-  const [videoReady, setVideoReady] = useState(false);
+  const navigation = useNavigation();
+  const route      = useRoute();
+  const isFocused  = useIsFocused();
+  const v          = useMyVideo();
   const [isModalVisible, setModalVisible] = useState(false);
-  const [newTranscription, setNewTranscription] = useState('');
-  const [transcriptChecked, setTranscriptChecked] = useState(true);
-  const pollRef = useRef(null);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  // ── load initial data ────────────────────────────────────────────────────────
+  // Opened from somewhere before the shared state was loaded (e.g. right after app start)
   useEffect(() => {
-    const init = async () => {
-      try {
-        const userId = await AsyncStorage.getItem('userId');
-        if (!userId) throw new Error('User not found');
-        setUser({ userId });
+    if (v.userId) return;
+    AsyncStorage.getItem('userId').then(id => { if (id) loadMyVideo(id); }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-        if (route.params?.videos?.length > 0) {
-          const v = route.params.videos[0];
-          setVideoData({ uri: v.url, hasVideo: true, id: v.id, transcription: v.transcription || '' });
-          const initial = v.processingStatus || (v.transcription ? 'SCORING' : 'PROCESSING');
-          setProcessingStatus(initial);
-          setVideoReady(!!v.filePath || initial === 'READY');
-          markPending(v.id, initial);
-        } else if (route.params?.videoId) {
-          // Navigated from banner tap — load fresh from status API
-          const vId = route.params.videoId;
-          const res = await apiService.getStatus(vId);
-          setVideoData({ uri: res.data.videoUrl || null, hasVideo: !!res.data.videoUrl, id: Number(vId), transcription: res.data.transcription || '' });
-          setProcessingStatus(res.data.status || 'SCORING');
-          setVideoReady(res.data.videoReady || false);
-          markPending(Number(vId), res.data.status);
-        } else {
-          const res = await apiService.fetchVideo(userId);
-          const id = res.data?.videoId ?? res.data?.id;
-          if (id) {
-            setVideoData({ uri: res.data.videoUrl || null, hasVideo: true, id, transcription: res.data.transcription || '' });
-            const status = res.data.processingStatus || (res.data.transcription ? 'SCORING' : 'PROCESSING');
-            setProcessingStatus(status);
-            setVideoReady(!!res.data.videoUrl);
-            markPending(id, status);
-          }
-        }
-      } catch {
-        Alert.alert('Error', 'Could not load video data.');
-      } finally {
-        setLoading(false);
-      }
-    };
-    init();
-  }, [route.params]);
-
-  // ── polling ──────────────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!videoData.id || processingStatus === 'READY') return;
-
-    pollRef.current = setInterval(async () => {
-      try {
-        const res = await apiService.getStatus(videoData.id);
-        const { status, videoReady: vr, videoUrl, transcription } = res.data;
-        setProcessingStatus(status);
-        if (transcription) setVideoData(prev => ({ ...prev, transcription }));
-        if (vr) {
-          setVideoReady(true);
-          if (videoUrl) setVideoData(prev => ({ ...prev, uri: videoUrl }));
-        }
-        if (status === 'READY' || status === 'ERROR') {
-          clearInterval(pollRef.current);
-          await AsyncStorage.removeItem('pendingVideoProcessing');
-        }
-        if (status === 'READY') {
-          setVideoReady(true);
-          // Transcript feeds recruiter search: ask once, here or on Home, whichever sees it first
-          const id = videoData.id;
-          const [checked, asked] = await Promise.all([
-            AsyncStorage.getItem(`transcriptChecked_${id}`),
-            AsyncStorage.getItem(`transcriptAsked_${id}`),
-          ]);
-          if (!checked && !asked && transcription) {
-            await AsyncStorage.setItem(`transcriptAsked_${id}`, '1');
-            Alert.alert(
-              'Your video is ready',
-              'Recruiters find you by the words in your transcript. Take a few seconds to check it.',
-              [
-                { text: 'Later', style: 'cancel' },
-                { text: 'Check now', onPress: () => { setNewTranscription(transcription); setModalVisible(true); } },
-              ],
-            );
-          }
-        }
-      } catch (err) {
-        const code = err?.response?.status;
-        if (code === 404 || code === 400) { // video no longer exists
-          clearInterval(pollRef.current);
-          await AsyncStorage.removeItem('pendingVideoProcessing');
-          setVideoData({ uri: null, transcription: '', id: null, hasVideo: false });
-        }
-      }
-    }, POLL_INTERVAL);
-
-    return () => clearInterval(pollRef.current);
-  }, [videoData.id, processingStatus]);
-
-  // Has the user checked this video's transcript? (it feeds recruiter search)
-  useEffect(() => {
-    if (!videoData.id) return;
-    AsyncStorage.getItem(`transcriptChecked_${videoData.id}`)
-      .then(v => setTranscriptChecked(!!v)).catch(() => {});
-  }, [videoData.id]);
-
-  const markTranscriptChecked = useCallback(() => {
-    setTranscriptChecked(true);
-    if (videoData.id) AsyncStorage.setItem(`transcriptChecked_${videoData.id}`, '1').catch(() => {});
-  }, [videoData.id]);
-
-  const handleOpenTranscript = useCallback(() => {
-    setNewTranscription(videoData.transcription || '');
+  const openEditor = useCallback(() => {
+    setDraft(v.transcription || '');
     setModalVisible(true);
-  }, [videoData.transcription]);
+  }, [v.transcription]);
 
-  const handleSaveTranscription = useCallback(async () => {
-    if (!user.userId) return;
+  // Home's "Check transcript" button opens the editor straight away
+  useEffect(() => {
+    if (route.params?.editTranscript && v.transcription) openEditor();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route.params?.editTranscript]);
+
+  const handleSave = useCallback(async () => {
+    setSaving(true);
     try {
-      await apiService.updateTranscription(user.userId, newTranscription);
-      setVideoData(prev => ({ ...prev, transcription: newTranscription }));
+      await saveTranscript(draft);
       setModalVisible(false);
-      markTranscriptChecked();
-      Alert.alert('Saved', 'Transcription updated.');
+      Alert.alert('Saved', 'Transcript updated.');
     } catch {
-      Alert.alert('Error', 'Failed to update transcription.');
+      Alert.alert('Error', 'Could not save the transcript. Please try again.');
+    } finally {
+      setSaving(false);
     }
-  }, [user.userId, newTranscription]);
+  }, [draft]);
 
-  // Go back to the tabs underneath instead of pushing a second copy on top of this screen
   const goHome = useCallback(() => {
     if (navigation.canGoBack()) navigation.goBack();
     else navigation.reset({ index: 0, routes: [{ name: 'HomeScreen' }] });
   }, [navigation]);
 
   const goAIReview = useCallback(() => {
-    navigation.navigate('Test', { videoId: videoData.id, userId: user.userId });
-  }, [navigation, videoData.id, user.userId]);
+    navigation.navigate('Test', { videoId: v.videoId, userId: v.userId, thumbnailUrl: v.thumbnail });
+  }, [navigation, v.videoId, v.userId, v.thumbnail]);
 
-  if (loading) {
+  if (!v.userId) {
     return (
       <View style={styles.loadingWrap}>
         <ActivityIndicator size="large" color="#fff" />
@@ -237,8 +121,12 @@ const TranscribeScreen = () => {
     );
   }
 
-  const stageIndex = getStageIndex(processingStatus);
-  const isReady    = processingStatus === 'READY';
+  const isReady   = v.status === 'ready';
+  const failed    = v.status === 'failed';
+  const errored   = v.status === 'error';
+  const current   = stageIndex(v.status);
+  const playUri   = (isReady && v.uri) || localPreviewUri(v) || v.uri;
+  const showCheck = isReady && v.promptTranscript && !!v.transcription;
 
   return (
     <LinearGradient colors={['#03152A', '#0B2138', '#1A3550']} style={styles.flex}>
@@ -256,40 +144,74 @@ const TranscribeScreen = () => {
           </View>
         </View>
 
-        {/* Video */}
-        {videoData.hasVideo && videoData.uri && videoReady
-          ? <VideoPlayer uri={videoData.uri} paused={!isFocused} />
+        {/* Video: your recording right away, the processed one when ready */}
+        {playUri && v.status !== 'none'
+          ? <VideoPlayer key={playUri} uri={playUri} paused={!isFocused} />
           : (
             <View style={styles.noVideoWrap}>
               <MaterialIcons name="videocam-off" size={52} color="rgba(255,255,255,0.35)" />
-              <Text style={styles.noVideoText}>{videoData.hasVideo ? 'Video processing…' : 'No video available'}</Text>
+              <Text style={styles.noVideoText}>No video yet</Text>
             </View>
           )}
 
-        {/* Processing card */}
-        <View style={styles.processingCard}>
-          <Text style={styles.processingTitle}>
-            {isReady ? 'All done!' : 'Processing your video…'}
-          </Text>
-          {STAGES.map((stage, i) => {
-            const state = i < stageIndex ? 'done' : i === stageIndex ? 'active' : 'pending';
-            return <StageRow key={stage.key} stage={stage} state={state} />;
-          })}
-        </View>
+        {/* Steps */}
+        {v.status !== 'none' && (
+          <View style={styles.processingCard}>
+            <Text style={styles.processingTitle}>
+              {isReady ? 'All done!' : failed ? 'Upload did not finish' : errored ? 'Something went wrong' : 'Processing your video…'}
+            </Text>
+            {failed || errored ? (
+              <>
+                <Text style={styles.cardText}>
+                  {failed ? 'Your recording is saved on this phone. Check your connection and retry.'
+                          : 'We could not process this video. Please record a new take.'}
+                </Text>
+                <View style={styles.rowBtns}>
+                  {failed ? (
+                    <>
+                      <TouchableOpacity style={styles.secondaryBtn} onPress={retryUpload} activeOpacity={0.8}>
+                        <MaterialIcons name="refresh" size={18} color="#FFC93A" />
+                        <Text style={[styles.secondaryBtnText, { color: '#FFC93A' }]}>Retry upload</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.secondaryBtn} onPress={() => { discardFailedUpload(); goHome(); }} activeOpacity={0.8}>
+                        <Text style={styles.secondaryBtnText}>Discard</Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    <TouchableOpacity style={styles.secondaryBtn} onPress={() => navigation.navigate('CameraPage', { userId: v.userId })} activeOpacity={0.8}>
+                      <MaterialIcons name="videocam" size={18} color="#FFC93A" />
+                      <Text style={[styles.secondaryBtnText, { color: '#FFC93A' }]}>Record again</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </>
+            ) : (
+              STAGES.map((st, i) => {
+                const state = isReady || i < current ? 'done' : i === current ? 'active' : 'pending';
+                const label = st.key === 'uploading' && v.status === 'uploading'
+                  ? `Uploading video… ${v.progress || 0}%` : st.label;
+                return <StageRow key={st.key} label={label} icon={st.icon} state={state} />;
+              })
+            )}
+            {!isReady && !failed && !errored && (
+              <Text style={styles.hint}>You can leave this screen. Home shows the progress.</Text>
+            )}
+          </View>
+        )}
 
         {/* Transcript check: recruiters search by these words */}
-        {!!videoData.transcription && !transcriptChecked && (
+        {showCheck && (
           <View style={styles.processingCard}>
             <Text style={styles.processingTitle}>Check your transcript</Text>
-            <Text style={{ color: '#fff', fontSize: 13, lineHeight: 18 }}>
+            <Text style={styles.cardText}>
               Recruiters find you by the words you said. Fix any names, skills or tools the AI heard wrong.
             </Text>
-            <View style={{ flexDirection: 'row', marginTop: 12, gap: 10 }}>
-              <TouchableOpacity style={styles.secondaryBtn} onPress={handleOpenTranscript} activeOpacity={0.8}>
+            <View style={styles.rowBtns}>
+              <TouchableOpacity style={styles.secondaryBtn} onPress={openEditor} activeOpacity={0.8}>
                 <MaterialIcons name="edit" size={18} color="#fff" />
                 <Text style={styles.secondaryBtnText}>Check transcript</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.secondaryBtn} onPress={markTranscriptChecked} activeOpacity={0.8}>
+              <TouchableOpacity style={styles.secondaryBtn} onPress={transcriptLooksGood} activeOpacity={0.8}>
                 <MaterialIcons name="check" size={18} color="#4CD964" />
                 <Text style={styles.secondaryBtnText}>Looks good</Text>
               </TouchableOpacity>
@@ -299,16 +221,16 @@ const TranscribeScreen = () => {
 
         {/* Bottom bar */}
         <View style={styles.bottomBar}>
-          {!isReady && !!videoData.transcription && (
-            <TouchableOpacity style={styles.secondaryBtn} onPress={handleOpenTranscript} activeOpacity={0.8}>
+          {isReady && !showCheck && !!v.transcription && (
+            <TouchableOpacity style={styles.secondaryBtn} onPress={openEditor} activeOpacity={0.8}>
               <MaterialIcons name="edit" size={18} color="#fff" />
-              <Text style={styles.secondaryBtnText}>Edit Transcript</Text>
+              <Text style={styles.secondaryBtnText}>Transcript</Text>
             </TouchableOpacity>
           )}
           {isReady && (
             <TouchableOpacity style={styles.secondaryBtn} onPress={goAIReview} activeOpacity={0.8}>
               <MaterialIcons name="auto-awesome" size={18} color="#FFC93A" />
-              <Text style={[styles.secondaryBtnText, { color: '#FFC93A' }]}>View AI Review</Text>
+              <Text style={[styles.secondaryBtnText, { color: '#FFC93A' }]}>AI Review</Text>
             </TouchableOpacity>
           )}
           <TouchableOpacity style={styles.primaryBtn} onPress={goHome} activeOpacity={0.88}>
@@ -332,8 +254,8 @@ const TranscribeScreen = () => {
                 <View style={styles.modalHandle} />
                 <Text style={styles.modalTitle}>Edit Transcript</Text>
                 <TextInput
-                  value={newTranscription}
-                  onChangeText={setNewTranscription}
+                  value={draft}
+                  onChangeText={setDraft}
                   style={styles.modalInput}
                   multiline
                   placeholder="Enter transcription…"
@@ -344,12 +266,12 @@ const TranscribeScreen = () => {
                   <TouchableOpacity style={styles.modalCancel} onPress={() => setModalVisible(false)} activeOpacity={0.8}>
                     <Text style={styles.modalCancelText}>Cancel</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.modalSave} onPress={handleSaveTranscription} activeOpacity={0.88}>
+                  <TouchableOpacity style={styles.modalSave} onPress={handleSave} disabled={saving} activeOpacity={0.88}>
                     <LinearGradient
                       colors={['#FFC93A', '#FF9F43']}
                       start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
                       style={styles.modalSaveGradient}>
-                      <Text style={styles.modalSaveText}>Save</Text>
+                      {saving ? <ActivityIndicator color={INK} /> : <Text style={styles.modalSaveText}>Save</Text>}
                     </LinearGradient>
                   </TouchableOpacity>
                 </View>
@@ -400,6 +322,9 @@ const styles = StyleSheet.create({
     borderRadius: 16, padding: 16,
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)',
   },
+  cardText: { color: '#fff', fontSize: 13, lineHeight: 18 },
+  rowBtns: { flexDirection: 'row', marginTop: 12, gap: 10 },
+  hint: { color: 'rgba(255,255,255,0.55)', fontSize: 12, marginTop: 8 },
   processingTitle: { color: '#fff', fontSize: 13, fontWeight: '700', marginBottom: 10, opacity: 0.7, textTransform: 'uppercase', letterSpacing: 0.5 },
   bottomBar: {
     flexDirection: 'row', gap: 10,

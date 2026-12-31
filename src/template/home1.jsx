@@ -1,5 +1,6 @@
 import getShareLink from './shareLink';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { deleteMyVideo } from './myVideo';
 import {
   View,
   StyleSheet,
@@ -190,8 +191,7 @@ const Home1 = () => {
   const performDelete = useCallback(async () => {
     if (!userId) return;
     try {
-      await apiService.deleteVideo(userId);
-      await AsyncStorage.multiRemove(['videoId', 'cachedVideoData']);
+      await deleteMyVideo(userId); // Home, My Takes and Discover update at once
       setState(s => ({ ...s, hasVideo: false, videoUri: null, videoId: null, subtitles: [] }));
       // Optional: reset navigation stack after deletion
       // navigation.reset({ index: 0, routes: [{ name: 'Home1' }] });

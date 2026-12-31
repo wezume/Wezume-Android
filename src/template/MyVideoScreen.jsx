@@ -1,5 +1,6 @@
 import getShareLink from './shareLink';
 import React, { useState, useCallback } from 'react';
+import { deleteMyVideo } from './myVideo';
 import {
   View, Text, TouchableOpacity, StyleSheet, Alert,
   Platform, SafeAreaView, StatusBar, Image, ActivityIndicator,
@@ -64,8 +65,7 @@ const MyVideoScreen = () => {
           onPress: async () => {
             setDeleting(true);
             try {
-              await apiClient.delete(`/api/videos/delete/${userId}`);
-              await AsyncStorage.removeItem('cachedMyVideo');
+              await deleteMyVideo(userId); // Home, My Takes and Discover update at once
               navigation.goBack();
             } catch (err) {
               Alert.alert('Error', err?.response?.data?.message || 'Could not delete video.');

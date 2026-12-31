@@ -14,51 +14,13 @@ import {
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { Camera, useCameraDevice, useCameraFormat, useCameraPermission } from 'react-native-vision-camera';
+import { startUpload } from './myVideo';
 import Video from 'react-native-video';
-import Svg, { Circle } from 'react-native-svg';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import env from './env';
-import apiClient from './api';
 
-const UploadProgressCircle = ({ progress }) => {
-  const size = 120;
-  const strokeWidth = 10;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = circumference - (progress / 100) * circumference;
-
-  return (
-    <View style={styles.upload.progressContainer}>
-      <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <Circle
-          stroke="#555"
-          fill="none"
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          strokeWidth={strokeWidth}
-        />
-        <Circle
-          stroke="#fff"
-          fill="none"
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          strokeWidth={strokeWidth}
-          strokeDasharray={circumference}
-          strokeDashoffset={strokeDashoffset}
-          strokeLinecap="round"
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
-        />
-      </Svg>
-      {progress < 100 && (
-          <Text style={styles.upload.progressText}>{`${progress.toFixed(1)}%`}</Text>
-      )}
-    </View>
-  );
-};
 
 const CameraPage = () => {
   const navigation = useNavigation();
@@ -71,11 +33,9 @@ const CameraPage = () => {
   const [onFlash, setOnFlash] = useState('off');
   const [videoPath, setVideoPath] = useState(null);
   const [showPreview, setShowPreview] = useState(false);
-  const [isUploading, setUploading] = useState(false);
   const [isFrontCamera, setIsFrontCamera] = useState(false);
   const [showJobIdPrompt, setShowJobIdPrompt] = useState(true);
   const [jobId, setJobId] = useState('');
-  const [uploadProgress, setUploadProgress] = useState(0);
 
   const { hasPermission: hasCameraPermission, requestPermission: requestCameraPermission } = useCameraPermission();
   const [hasMicrophonePermission, setHasMicrophonePermission] = useState(false);
@@ -188,62 +148,16 @@ const CameraPage = () => {
     }
   }, [isRecording, stopRecording]);
 
-  const handleUploadVideo = useCallback(async () => {
+  // The upload runs in myVideo.js, so the user goes straight to Home and watches the progress
+  // on the My Takes card (or the progress screen) instead of waiting behind a spinner here.
+  const handleUploadVideo = useCallback(() => {
     if (!videoPath) {
       Alert.alert('Error', 'No video to upload.');
       return;
     }
     setShowPreview(false);
-    setUploading(true);
-    setUploadProgress(0);
-
-    const randomFileName = `${Date.now()}.mp4`;
-    // Android XHR requires file:// scheme for local file URIs
-    const formattedUri = Platform.OS === 'android' && !videoPath.startsWith('file://')
-      ? `file://${videoPath}`
-      : videoPath;
-
-    try {
-      const formData = new FormData();
-      formData.append('file', { uri: formattedUri, type: 'video/mp4', name: randomFileName });
-      formData.append('userId', String(userId));
-      formData.append('jobId', String(jobId));
-      formData.append('roleCode', String(roleCode));
-      formData.append('college', String(college));
-
-      const response = await apiClient.post(`/api/videos/upload`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        timeout: 300000, // 5 min — FFmpeg compress+watermark can take 1-3 min on large HEVC videos
-        onUploadProgress: (progressEvent) => {
-          // Android reports bytes handed to the network layer, not bytes received, so hold
-          // below 100% until the server answers.
-          const percent = (progressEvent.loaded / progressEvent.total) * 100;
-          setUploadProgress(Math.min(95, percent));
-        },
-      });
-
-      setUploadProgress(100);
-
-      if (response.data?.id) {
-        // Home stays underneath so leaving Transcribe goes back to it (Transcribe unmounts,
-        // its player stops); the camera is still dropped from the history.
-        navigation.reset({
-          index: 1,
-          routes: [
-            { name: 'HomeScreen' },
-            { name: 'Transcribe', params: { userId, videos: [response.data] } },
-          ],
-        });
-      } else {
-        throw new Error('Unexpected server response.');
-      }
-    } catch (error) {
-      console.error('Upload Error:', error.response?.data || error.message);
-      Alert.alert('Error', 'Error uploading video. Please try again.');
-      setUploading(false);
-      setVideoPath(null);
-      setCurrentTimer(0);
-    }
+    startUpload({ localPath: videoPath, userId, jobId, roleCode, college });
+    navigation.reset({ index: 0, routes: [{ name: 'HomeScreen' }] });
   }, [videoPath, userId, jobId, roleCode, college, navigation]);
 
   const handleRedo = () => {
@@ -354,19 +268,7 @@ const CameraPage = () => {
         </View>
       </Modal>
 
-      {isUploading && (
-        <View style={styles.upload.overlay}>
-            <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.88)' }]} />
-            {uploadProgress < 100 ? (
-                <UploadProgressCircle progress={uploadProgress} />
-            ) : (
-                <ActivityIndicator size="large" color="#fff" />
-            )}
-            <Text style={styles.upload.text}>
-              {uploadProgress < 100 ? 'Uploading video...' : 'Upload complete'}
-            </Text>
-        </View>
-      )}
+
 
       <Modal transparent animationType="fade" visible={showJobIdPrompt}>
         <View style={styles.jobId.container}>

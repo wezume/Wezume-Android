@@ -1,9 +1,7 @@
-import React, { useState, useEffect, useCallback, memo, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   StyleSheet,
-  ImageBackground,
-  FlatList,
   TouchableOpacity,
   Alert,
   BackHandler,
@@ -14,12 +12,6 @@ import {
   Image,
   ScrollView,
 } from 'react-native';
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withTiming,
-  withDelay,
-} from 'react-native-reanimated';
 import LinearGradient from 'react-native-linear-gradient';
 import { useNavigation, useIsFocused } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -27,6 +19,8 @@ import apiClient from './api';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import VideoPrivacyToggle from './VideoPrivacyToggle';
 import SuggestedVideos from './SuggestedVideos';
+import MyVideoCard from './MyVideoCard';
+import { useMyVideo, loadMyVideo, isBusy } from './myVideo';
 
 const WZ = {
   blue: '#1E9BD7', blueDeep: '#0E5A8E', blueLight: '#E6F5FB',
@@ -35,8 +29,6 @@ const WZ = {
   amber: '#FFB020', ink: '#0B1623', ink2: '#4A5A70', ink3: '#8B97A8',
   line: '#E5ECF3', bg: '#F4F8FC', card: '#FFFFFF',
 };
-
-const CACHED_MY_VIDEO_KEY = 'cachedMyVideo';
 
 // ── AI insight helpers (mirrors scoring.jsx hashtag logic) ──────────────────
 const getTagForClarity = s => {
@@ -99,69 +91,12 @@ const selectHeadline = (scores, weaknessName) => {
   return matched.options[0];
 };
 
-// --- Memoized and Animated Video Item ---
-const formatVideoDate = (iso) => {
-  if (!iso) return null;
-  try {
-    const d = new Date(iso);
-    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-  } catch {
-    return null;
-  }
-};
-
-const VideoThumbnail = memo(({ item, index, onVideoPress }) => {
-  const scale = useSharedValue(0.5);
-  const opacity = useSharedValue(0);
-
-  useEffect(() => {
-    scale.value = withDelay(index * 50, withTiming(1));
-    opacity.value = withDelay(index * 50, withTiming(1));
-  }, [index, scale, opacity]);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ scale: scale.value }],
-  }));
-
-  const dateLabel = formatVideoDate(item.createdAt);
-
-  return (
-    <Animated.View style={[styles.videoItemContainer, animatedStyle]}>
-      <TouchableOpacity onPress={() => onVideoPress(item, index)} style={styles.videoItem}>
-        {item.thumbnail ? (
-          <ImageBackground
-            source={{ uri: item.thumbnail }}
-            style={styles.thumbnail}
-            resizeMode="cover"
-          />
-        ) : (
-          <View style={styles.noThumbnailView}>
-            <Text style={styles.noThumbnailText}>No Thumbnail</Text>
-          </View>
-        )}
-      </TouchableOpacity>
-      {dateLabel ? (
-        <Text style={styles.videoDateLabel}>{dateLabel}</Text>
-      ) : null}
-    </Animated.View>
-  );
-}, (prevProps, nextProps) => {
-  return prevProps.item.id === nextProps.item.id &&
-    prevProps.item.thumbnail === nextProps.item.thumbnail &&
-    prevProps.item.uri === nextProps.item.uri &&
-    prevProps.onVideoPress === nextProps.onVideoPress;
-});
-
 const HomeScreen = () => {
   const navigation = useNavigation();
   const isFocused = useIsFocused();
   const [isLoading, setIsLoading] = useState(true);
   const [user, setUser] = useState({ userId: null, firstName: '' });
-  const [videos, setVideos] = useState([]);
-  const videosRef = useRef([]);
-  const [videoProcessing, setVideoProcessing] = useState(null);
-  const processingPollRef = useRef(null);
+  const myVideo = useMyVideo(); // shared with the camera, progress screen and My Takes
   const [unreadCount, setUnreadCount] = useState(0);
   const [profileCompletion, setProfileCompletion] = useState(0);
   const [profileTags, setProfileTags] = useState([]);
@@ -254,40 +189,6 @@ const HomeScreen = () => {
     }
   }, []);
 
-  const fetchMyVideos = useCallback(async (userId) => {
-    const cacheKey = `${CACHED_MY_VIDEO_KEY}_${userId}`;
-    try {
-      const response = await apiClient.get(`/api/videos/user/${userId}`);
-      const video = response.data;
-      if (video && video.id) {
-        const formatted = [{
-          id: video.id,
-          userId: video.userId,
-          uri: video.videoUrl || video.uri,
-          firstName: video.firstname || video.firstName || '',
-          profileImage: video.profilepic,
-          phoneNumber: video.phonenumber || video.phoneNumber || '',
-          email: video.email || '',
-          thumbnail: video.thumbnail || video.tumbnail || null,
-          link: video.links || '',
-          createdAt: video.createdAt || null,
-        }];
-        setVideos(formatted);
-        videosRef.current = formatted;
-        await AsyncStorage.setItem(cacheKey, JSON.stringify(formatted));
-        fetchAIInsight(video.id);
-      } else {
-        setVideos([]);
-        videosRef.current = [];
-        await AsyncStorage.removeItem(cacheKey);
-      }
-    } catch (_) {
-      setVideos([]);
-      videosRef.current = [];
-      await AsyncStorage.removeItem(cacheKey);
-    }
-  }, [fetchAIInsight]);
-
   useEffect(() => {
     if (isFocused) refreshVerificationStatus();
   }, [isFocused, refreshVerificationStatus]);
@@ -308,18 +209,6 @@ const HomeScreen = () => {
       setUser(currentUser);
       setVerificationStatus(verStatus);
 
-      try {
-        const cached = await AsyncStorage.getItem(`${CACHED_MY_VIDEO_KEY}_${userId}`);
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          setVideos(parsed);
-          videosRef.current = parsed;
-        }
-      } catch (error) {
-        console.error('Error loading cached video:', error);
-      }
-
-      await fetchMyVideos(userId);
       setIsLoading(false);
     };
 
@@ -327,36 +216,16 @@ const HomeScreen = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const focusCountRef = useRef(0);
+  // Refresh my video whenever Home comes into view (cheap; also picks up deletes elsewhere)
   useEffect(() => {
-    if (!isFocused) return;
-    focusCountRef.current += 1;
-    if (focusCountRef.current === 1) return;
-    AsyncStorage.getItem('userId').then(uid => { if (uid) fetchMyVideos(parseInt(uid, 10)); }).catch(() => {});
-  }, [isFocused, fetchMyVideos]);
+    if (isFocused && user.userId) loadMyVideo(user.userId);
+  }, [isFocused, user.userId]);
 
-  const handleVideoPress = useCallback((item) => {
-    // Still processing: there is nothing to play yet, show the progress screen instead
-    if (!item.uri || (videoProcessing && String(videoProcessing.videoId) === String(item.id))) {
-      navigation.navigate('Transcribe', { videoId: item.id });
-      return;
-    }
-    navigation.navigate('MyVideoScreen', {
-      videoId: item.id,
-      userId:  item.userId,
-      uri:     item.uri,
-      thumbnail: item.thumbnail,
-      firstName: user.firstName,
-    });
-  }, [navigation, user.firstName, videoProcessing]);
-
-  const renderItem = useCallback(({ item, index }) => (
-    <VideoThumbnail
-      item={item}
-      index={index}
-      onVideoPress={handleVideoPress}
-    />
-  ), [handleVideoPress]);
+  // AI review card follows the video
+  useEffect(() => {
+    if (myVideo.status === 'ready' && myVideo.videoId) fetchAIInsight(myVideo.videoId);
+    else setAiInsight(null); // no video, or a new one still on its way
+  }, [myVideo.status, myVideo.videoId, fetchAIInsight]);
 
   // --- Back Button Handler ---
   useEffect(() => {
@@ -389,67 +258,6 @@ const HomeScreen = () => {
   // Recruiters/investors/placement must verify; jobseekers can optionally verify from here.
   const showVerifyUi = verificationRequired || verificationStatus === 'pending';
   // Email verification only applies to recruiter / investor / placement-cell accounts.
-
-  // While Home is visible: if a video is still processing, show the banner and poll its status.
-  // Runs on every focus, so coming back from the processing screen picks up the new upload.
-  useEffect(() => {
-    if (!isFocused) return undefined;
-    let stopped = false;
-    const stop = () => { clearInterval(processingPollRef.current); processingPollRef.current = null; };
-
-    const finish = async (pending, status) => {
-      stop();
-      await AsyncStorage.removeItem('pendingVideoProcessing');
-      setVideoProcessing(null);
-      if (status !== 'READY' || stopped) return;
-      const uid = await AsyncStorage.getItem('userId');
-      if (uid) fetchMyVideos(parseInt(uid, 10)); // thumbnail + AI review card
-      // Transcript feeds search: ask once, here or on the processing screen
-      const [checked, asked] = await Promise.all([
-        AsyncStorage.getItem(`transcriptChecked_${pending.videoId}`),
-        AsyncStorage.getItem(`transcriptAsked_${pending.videoId}`),
-      ]);
-      if (checked || asked || stopped) return;
-      await AsyncStorage.setItem(`transcriptAsked_${pending.videoId}`, '1');
-      Alert.alert(
-        'Your video is ready',
-        'Recruiters find you by the words in your transcript. Take a few seconds to check it.',
-        [
-          { text: 'Later', style: 'cancel' },
-          { text: 'Check now', onPress: () => navigation.navigate('Transcribe', { videoId: pending.videoId }) },
-        ],
-      );
-    };
-
-    const tick = async (pending) => {
-      try {
-        const res = await apiClient.get(`/api/videos/processing-status/${pending.videoId}`);
-        if (stopped) return;
-        const { status } = res.data;
-        if (status === 'READY' || status === 'ERROR') await finish(pending, status);
-        else setVideoProcessing({ videoId: pending.videoId, status });
-      } catch (err) {
-        const code = err?.response?.status;
-        if (code === 404 || code === 400) await finish(pending, null); // video gone: clear the banner
-      }
-    };
-
-    (async () => {
-      try {
-        const raw = await AsyncStorage.getItem('pendingVideoProcessing');
-        if (stopped) return;
-        if (!raw) { setVideoProcessing(null); return; }
-        const pending = JSON.parse(raw);
-        setVideoProcessing(pending);
-        stop();
-        tick(pending);
-        processingPollRef.current = setInterval(() => tick(pending), 6000);
-      } catch (_) {}
-    })();
-
-    return () => { stopped = true; stop(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isFocused]);
 
   useEffect(() => {
     const fetchUnread = async () => {
@@ -490,13 +298,13 @@ const HomeScreen = () => {
         </View>
       </LinearGradient>
 
-      {/* Processing banner */}
-      {videoProcessing && (
-        <TouchableOpacity style={styles.processingBanner} onPress={() => navigation.navigate('Transcribe', { videoId: videoProcessing.videoId })} activeOpacity={0.85}>
+      {/* Status banner while the video uploads / processes */}
+      {isBusy(myVideo) && (
+        <TouchableOpacity style={styles.processingBanner} onPress={() => navigation.navigate('Transcribe')} activeOpacity={0.85}>
           <ActivityIndicator size="small" color="#FFC93A" style={{ marginRight: 8 }} />
           <Text style={styles.processingBannerText}>
-            {videoProcessing.status === 'SCORING'
-              ? 'Calculating your AI score…'
+            {myVideo.status === 'uploading' ? `Uploading your video… ${myVideo.progress || 0}%`
+              : myVideo.status === 'scoring' ? 'Calculating your AI score…'
               : 'Analysing your speech…'}
           </Text>
           <MaterialIcons name="chevron-right" size={18} color="#FFC93A" style={{ marginLeft: 4 }} />
@@ -576,8 +384,7 @@ const HomeScreen = () => {
             </View>
             <TouchableOpacity
               onPress={() => {
-                const v = videosRef.current[0];
-                if (v) navigation.navigate('Test', { videoId: v.id, userId: v.userId });
+                if (myVideo.videoId) navigation.navigate('Test', { videoId: myVideo.videoId, userId: myVideo.userId, thumbnailUrl: myVideo.thumbnail });
               }}>
               <Text style={styles.insightCta}>See full review →</Text>
             </TouchableOpacity>
@@ -588,42 +395,35 @@ const HomeScreen = () => {
             start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
             style={styles.insightCard}>
             <Text style={styles.insightLabel}>AI REVIEW</Text>
-            <Text style={styles.insightHeadline}>Record a take to see your AI review.</Text>
-            <TouchableOpacity onPress={() => navigation.navigate('CameraPage', { userId: user.userId })}>
-              <Text style={styles.insightCta}>Start now →</Text>
-            </TouchableOpacity>
+            {myVideo.status === 'none' ? (
+              <>
+                <Text style={styles.insightHeadline}>Record a take to see your AI review.</Text>
+                <TouchableOpacity onPress={() => navigation.navigate('CameraPage', { userId: user.userId })}>
+                  <Text style={styles.insightCta}>Start now →</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <Text style={styles.insightHeadline}>
+                {isBusy(myVideo) ? 'Your AI review is on its way…' : 'Your AI review will appear here.'}
+              </Text>
+            )}
           </LinearGradient>
         )}
 
         {/* My Takes section */}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>My Takes</Text>
-          {videos.length === 0 && (
+          {myVideo.status === 'none' && (
             <TouchableOpacity onPress={() => navigation.navigate('CameraPage', { userId: user.userId })}>
               <Text style={styles.sectionCta}>+ Record</Text>
             </TouchableOpacity>
           )}
         </View>
 
-        {isLoading && videos.length === 0 ? (
+        {isLoading && myVideo.status === 'none' ? (
           <ActivityIndicator size="large" color={WZ.blue} style={{ marginTop: 40 }} />
         ) : (
-          <FlatList
-            data={videos}
-            renderItem={renderItem}
-            keyExtractor={(item) => item.id.toString()}
-            numColumns={4}
-            initialNumToRender={20}
-            maxToRenderPerBatch={20}
-            windowSize={21}
-            ListEmptyComponent={!isLoading ? (
-              <TouchableOpacity style={styles.recordTile} onPress={() => navigation.navigate('CameraPage', { userId: user.userId })} activeOpacity={0.8}>
-                <MaterialIcons name="add" size={30} color={WZ.blue} />
-                <Text style={styles.recordTileText}>Record{'\n'}Video</Text>
-              </TouchableOpacity>
-            ) : null}
-            scrollEnabled={false}
-          />
+          <MyVideoCard userId={user.userId} firstName={user.firstName} />
         )}
 
         <SuggestedVideos />
