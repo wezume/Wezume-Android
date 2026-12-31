@@ -9,12 +9,12 @@ import Animated, {
 } from 'react-native-reanimated';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import LinearGradient from 'react-native-linear-gradient';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useNavigation, useRoute, useIsFocused } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import apiClient from './api';
 import {
   extractVideos, formatVideos, sameVideos,
-  loadCachedFirstPage, saveFirstPage, prefetchThumbnails,
+  loadCachedFirstPage, saveFirstPage, prefetchThumbnails, takeDiscoverStale,
 } from './discoverCache';
 
 const WZ = {
@@ -228,6 +228,16 @@ const DiscoverScreen = () => {
     })();
     return () => { cancelled = true; };
   }, [fetchVideos]);
+
+  // Something changed what should be listed (e.g. Private switch): reload page 1 quietly.
+  const isFocused = useIsFocused();
+  useEffect(() => {
+    if (isFocused && takeDiscoverStale() && !searchText) {
+      setPage(0);
+      fetchVideos(0, activeCategory, true, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFocused]);
 
   const renderItem = useCallback(({ item: vid, index }) => (
     <VideoCard item={vid} index={index} onPress={() => handleVideoPress(vid, index)} showScore={isHireUser && isSearchMode} />

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, Switch, StyleSheet, Alert } from 'react-native';
 import apiClient from './api';
+import { markDiscoverStale } from './discoverCache';
 
 // Dashboard Public/Private switch. Default is public.
 // Private = hidden from Discover and search for other jobseekers; recruiters, investors, the
@@ -17,6 +18,7 @@ const VideoPrivacyToggle = ({ value }) => {
     try {
       const res = await apiClient.put('/api/users/me/video-privacy', { private: next });
       setIsPrivate(!!res.data?.videoPrivate);
+      markDiscoverStale();
     } catch (_) {
       setIsPrivate(!next);
       Alert.alert('Could not change', 'Please check your connection and try again.');

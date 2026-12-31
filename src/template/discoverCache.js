@@ -61,6 +61,19 @@ export const loadCachedFirstPage = async () => {
   }
 };
 
+// Set when something changes what Discover should list (e.g. the Private switch). Discover
+// refreshes on its next focus instead of showing the saved first page.
+let discoverStale = false;
+export const markDiscoverStale = () => {
+  discoverStale = true;
+  AsyncStorage.removeItem(CACHE_KEY).catch(() => {});
+};
+export const takeDiscoverStale = () => {
+  const was = discoverStale;
+  discoverStale = false;
+  return was;
+};
+
 export const saveFirstPage = async (videos) => {
   if (!Array.isArray(videos) || videos.length === 0) return; // never cache an empty/failed page
   try {

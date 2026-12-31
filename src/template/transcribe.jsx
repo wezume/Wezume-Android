@@ -58,12 +58,28 @@ const apiService = {
     ),
 };
 
-// paused when the screen is not visible, so audio never plays behind another screen
-const VideoPlayer = memo(({ uri, paused }) => (
-  <View style={styles.videoWrap}>
-    <Video source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" controls paused={paused} />
-  </View>
-));
+// Starts paused (tap to play) and pauses when the screen is not visible, so audio never
+// plays on its own or behind another screen.
+const VideoPlayer = memo(({ uri, paused }) => {
+  const [started, setStarted] = useState(false);
+  return (
+    <View style={styles.videoWrap}>
+      <Video source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" controls={started} paused={paused || !started} />
+      {!started && (
+        <TouchableOpacity style={styles.playOverlay} onPress={() => setStarted(true)} activeOpacity={0.8}>
+          <MaterialIcons name="play-circle-filled" size={68} color="rgba(255,255,255,0.92)" />
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+});
+
+// Home shows the "Analysing…" banner while this is set.
+const markPending = (videoId, status) => {
+  if (videoId && status !== 'READY' && status !== 'ERROR') {
+    AsyncStorage.setItem('pendingVideoProcessing', JSON.stringify({ videoId, status })).catch(() => {});
+  }
+};
 
 const TranscribeScreen = () => {
   const navigation  = useNavigation();
@@ -93,9 +109,7 @@ const TranscribeScreen = () => {
           const initial = v.processingStatus || (v.transcription ? 'SCORING' : 'PROCESSING');
           setProcessingStatus(initial);
           setVideoReady(!!v.filePath || initial === 'READY');
-          if (initial !== 'READY') {
-            await AsyncStorage.setItem('pendingVideoProcessing', JSON.stringify({ videoId: v.id, status: initial }));
-          }
+          markPending(v.id, initial);
         } else if (route.params?.videoId) {
           // Navigated from banner tap — load fresh from status API
           const vId = route.params.videoId;
@@ -103,14 +117,16 @@ const TranscribeScreen = () => {
           setVideoData({ uri: res.data.videoUrl || null, hasVideo: !!res.data.videoUrl, id: Number(vId), transcription: res.data.transcription || '' });
           setProcessingStatus(res.data.status || 'SCORING');
           setVideoReady(res.data.videoReady || false);
+          markPending(Number(vId), res.data.status);
         } else {
           const res = await apiService.fetchVideo(userId);
-          if (res.data?.videoUrl) {
-            const vid = { uri: res.data.videoUrl, hasVideo: true, id: res.data.videoId, transcription: res.data.transcription || '' };
-            setVideoData(vid);
+          const id = res.data?.videoId ?? res.data?.id;
+          if (id) {
+            setVideoData({ uri: res.data.videoUrl || null, hasVideo: true, id, transcription: res.data.transcription || '' });
             const status = res.data.processingStatus || (res.data.transcription ? 'SCORING' : 'PROCESSING');
             setProcessingStatus(status);
-            setVideoReady(status === 'READY');
+            setVideoReady(!!res.data.videoUrl);
+            markPending(id, status);
           }
         }
       } catch {
@@ -136,12 +152,38 @@ const TranscribeScreen = () => {
           setVideoReady(true);
           if (videoUrl) setVideoData(prev => ({ ...prev, uri: videoUrl }));
         }
-        if (status === 'READY') {
-          setVideoReady(true);
+        if (status === 'READY' || status === 'ERROR') {
           clearInterval(pollRef.current);
           await AsyncStorage.removeItem('pendingVideoProcessing');
         }
-      } catch (_) {}
+        if (status === 'READY') {
+          setVideoReady(true);
+          // Transcript feeds recruiter search: ask once, here or on Home, whichever sees it first
+          const id = videoData.id;
+          const [checked, asked] = await Promise.all([
+            AsyncStorage.getItem(`transcriptChecked_${id}`),
+            AsyncStorage.getItem(`transcriptAsked_${id}`),
+          ]);
+          if (!checked && !asked && transcription) {
+            await AsyncStorage.setItem(`transcriptAsked_${id}`, '1');
+            Alert.alert(
+              'Your video is ready',
+              'Recruiters find you by the words in your transcript. Take a few seconds to check it.',
+              [
+                { text: 'Later', style: 'cancel' },
+                { text: 'Check now', onPress: () => { setNewTranscription(transcription); setModalVisible(true); } },
+              ],
+            );
+          }
+        }
+      } catch (err) {
+        const code = err?.response?.status;
+        if (code === 404 || code === 400) { // video no longer exists
+          clearInterval(pollRef.current);
+          await AsyncStorage.removeItem('pendingVideoProcessing');
+          setVideoData({ uri: null, transcription: '', id: null, hasVideo: false });
+        }
+      }
     }, POLL_INTERVAL);
 
     return () => clearInterval(pollRef.current);
@@ -344,6 +386,11 @@ const styles = StyleSheet.create({
   videoWrap: {
     flex: 1, marginHorizontal: 16, borderRadius: 18,
     overflow: 'hidden', backgroundColor: '#000',
+  },
+  playOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.25)',
   },
   noVideoWrap:  { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12 },
   noVideoText:  { color: 'rgba(255,255,255,0.45)', fontSize: 16 },

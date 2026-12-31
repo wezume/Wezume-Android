@@ -148,6 +148,8 @@ const VideoThumbnail = memo(({ item, index, onVideoPress }) => {
   );
 }, (prevProps, nextProps) => {
   return prevProps.item.id === nextProps.item.id &&
+    prevProps.item.thumbnail === nextProps.item.thumbnail &&
+    prevProps.item.uri === nextProps.item.uri &&
     prevProps.onVideoPress === nextProps.onVideoPress;
 });
 
@@ -173,6 +175,15 @@ const HomeScreen = () => {
     try {
       const res = await apiClient.get('/api/user-detail');
       const d = res.data ?? {};
+      // The login session belongs to a different account than the saved profile (left over
+      // from an earlier login): everything would mix the two, so sign in again cleanly.
+      const storedId = await AsyncStorage.getItem('userId');
+      if (d.userId && storedId && String(d.userId) !== storedId) {
+        await AsyncStorage.multiRemove(['userToken', 'userId', 'firstName', 'email', 'videoId']);
+        Alert.alert('Please sign in again', 'Your session needs to be refreshed.');
+        navigation.reset({ index: 0, routes: [{ name: 'LoginScreen' }] });
+        return;
+      }
       if (d.verification_status) {
         setVerificationStatus(d.verification_status);
         await AsyncStorage.setItem('verification_status', String(d.verification_status));
@@ -195,7 +206,7 @@ const HomeScreen = () => {
       ].filter(Boolean);
       setProfileTags(tags);
     } catch (_) {}
-  }, []);
+  }, [navigation]);
 
   const handleResendVerification = useCallback(async () => {
     try {
@@ -316,7 +327,20 @@ const HomeScreen = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const focusCountRef = useRef(0);
+  useEffect(() => {
+    if (!isFocused) return;
+    focusCountRef.current += 1;
+    if (focusCountRef.current === 1) return;
+    AsyncStorage.getItem('userId').then(uid => { if (uid) fetchMyVideos(parseInt(uid, 10)); }).catch(() => {});
+  }, [isFocused, fetchMyVideos]);
+
   const handleVideoPress = useCallback((item) => {
+    // Still processing: there is nothing to play yet, show the progress screen instead
+    if (!item.uri || (videoProcessing && String(videoProcessing.videoId) === String(item.id))) {
+      navigation.navigate('Transcribe', { videoId: item.id });
+      return;
+    }
     navigation.navigate('MyVideoScreen', {
       videoId: item.id,
       userId:  item.userId,
@@ -324,7 +348,7 @@ const HomeScreen = () => {
       thumbnail: item.thumbnail,
       firstName: user.firstName,
     });
-  }, [navigation, user.firstName]);
+  }, [navigation, user.firstName, videoProcessing]);
 
   const renderItem = useCallback(({ item, index }) => (
     <VideoThumbnail
@@ -366,44 +390,66 @@ const HomeScreen = () => {
   const showVerifyUi = verificationRequired || verificationStatus === 'pending';
   // Email verification only applies to recruiter / investor / placement-cell accounts.
 
+  // While Home is visible: if a video is still processing, show the banner and poll its status.
+  // Runs on every focus, so coming back from the processing screen picks up the new upload.
   useEffect(() => {
-    const checkPending = async () => {
+    if (!isFocused) return undefined;
+    let stopped = false;
+    const stop = () => { clearInterval(processingPollRef.current); processingPollRef.current = null; };
+
+    const finish = async (pending, status) => {
+      stop();
+      await AsyncStorage.removeItem('pendingVideoProcessing');
+      setVideoProcessing(null);
+      if (status !== 'READY' || stopped) return;
+      const uid = await AsyncStorage.getItem('userId');
+      if (uid) fetchMyVideos(parseInt(uid, 10)); // thumbnail + AI review card
+      // Transcript feeds search: ask once, here or on the processing screen
+      const [checked, asked] = await Promise.all([
+        AsyncStorage.getItem(`transcriptChecked_${pending.videoId}`),
+        AsyncStorage.getItem(`transcriptAsked_${pending.videoId}`),
+      ]);
+      if (checked || asked || stopped) return;
+      await AsyncStorage.setItem(`transcriptAsked_${pending.videoId}`, '1');
+      Alert.alert(
+        'Your video is ready',
+        'Recruiters find you by the words in your transcript. Take a few seconds to check it.',
+        [
+          { text: 'Later', style: 'cancel' },
+          { text: 'Check now', onPress: () => navigation.navigate('Transcribe', { videoId: pending.videoId }) },
+        ],
+      );
+    };
+
+    const tick = async (pending) => {
+      try {
+        const res = await apiClient.get(`/api/videos/processing-status/${pending.videoId}`);
+        if (stopped) return;
+        const { status } = res.data;
+        if (status === 'READY' || status === 'ERROR') await finish(pending, status);
+        else setVideoProcessing({ videoId: pending.videoId, status });
+      } catch (err) {
+        const code = err?.response?.status;
+        if (code === 404 || code === 400) await finish(pending, null); // video gone: clear the banner
+      }
+    };
+
+    (async () => {
       try {
         const raw = await AsyncStorage.getItem('pendingVideoProcessing');
-        if (!raw) return;
+        if (stopped) return;
+        if (!raw) { setVideoProcessing(null); return; }
         const pending = JSON.parse(raw);
-        if (pending.status === 'READY') { setVideoProcessing(null); return; }
         setVideoProcessing(pending);
-
-        processingPollRef.current = setInterval(async () => {
-          try {
-            const res = await apiClient.get(`/api/videos/processing-status/${pending.videoId}`);
-            const { status } = res.data;
-            setVideoProcessing({ videoId: pending.videoId, status });
-            if (status === 'READY') {
-              clearInterval(processingPollRef.current);
-              await AsyncStorage.removeItem('pendingVideoProcessing');
-              setVideoProcessing(null);
-              // Transcript feeds search: ask once to check it (skipped if already checked)
-              const checked = await AsyncStorage.getItem(`transcriptChecked_${pending.videoId}`);
-              if (!checked) {
-                Alert.alert(
-                  'Your video is ready',
-                  'Recruiters find you by the words in your transcript. Take a few seconds to check it.',
-                  [
-                    { text: 'Later', style: 'cancel' },
-                    { text: 'Check now', onPress: () => navigation.navigate('Transcribe', { videoId: pending.videoId }) },
-                  ],
-                );
-              }
-            }
-          } catch (_) {}
-        }, 8000);
+        stop();
+        tick(pending);
+        processingPollRef.current = setInterval(() => tick(pending), 6000);
       } catch (_) {}
-    };
-    checkPending();
-    return () => clearInterval(processingPollRef.current);
-  }, []);
+    })();
+
+    return () => { stopped = true; stop(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFocused]);
 
   useEffect(() => {
     const fetchUnread = async () => {
@@ -446,7 +492,7 @@ const HomeScreen = () => {
 
       {/* Processing banner */}
       {videoProcessing && (
-        <TouchableOpacity style={styles.processingBanner} onPress={() => navigation.navigate('Transcribe')} activeOpacity={0.85}>
+        <TouchableOpacity style={styles.processingBanner} onPress={() => navigation.navigate('Transcribe', { videoId: videoProcessing.videoId })} activeOpacity={0.85}>
           <ActivityIndicator size="small" color="#FFC93A" style={{ marginRight: 8 }} />
           <Text style={styles.processingBannerText}>
             {videoProcessing.status === 'SCORING'
